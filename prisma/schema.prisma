@@ -27,6 +27,8 @@ model CadastroColaboradores {
   vigencia_inicial          String?   @db.Char(7)
   vigencia_final            String?   @db.Char(7)
   percentual_varejo_servico Decimal?  @default(0.00, map: "DF__CadastroC__perce__093F5D4E") @db.Decimal(5, 2)
+  whatsapp                  String?   @db.VarChar(20)
+  nome_aviso                String?   @db.VarChar(60)
 
   @@index([nome], map: "IX_Colaboradores_Nome")
 }

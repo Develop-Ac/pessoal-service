@@ -9,6 +9,7 @@ import {
   AtualizarColaboradorDto,
   ListarColaboradoresQuery,
 } from './colaboradores.dto';
+import { WhatsappInvalido, normalizarWhatsapp } from './whatsapp';
 
 /** Campos de percentual por canal (somam 100% quando RATEIO_FIXO). */
 const CAMPOS_PERCENTUAL = [
@@ -43,6 +44,8 @@ export class ColaboradoresService {
       percentual_corporativo: num(c.percentual_corporativo),
       ativo: c.ativo,
       observacao: c.observacao,
+      whatsapp: c.whatsapp,
+      nome_aviso: c.nome_aviso,
       vigencia_inicial: c.vigencia_inicial,
       vigencia_final: c.vigencia_final,
       data_cadastro: c.data_cadastro,
@@ -119,6 +122,19 @@ export class ColaboradoresService {
     if (dto.tipo_alocacao !== undefined) data.tipo_alocacao = dto.tipo_alocacao;
     if (dto.ativo !== undefined) data.ativo = dto.ativo;
     if (dto.observacao !== undefined) data.observacao = dto.observacao;
+    if (dto.whatsapp !== undefined) {
+      try {
+        data.whatsapp = normalizarWhatsapp(dto.whatsapp);
+      } catch (e) {
+        if (!(e instanceof WhatsappInvalido)) throw e;
+        throw new BadRequestException({
+          error: 'WHATSAPP_INVALIDO',
+          message: 'WhatsApp inválido: informe DDD e número (10 ou 11 dígitos).',
+        });
+      }
+    }
+    if (dto.nome_aviso !== undefined)
+      data.nome_aviso = dto.nome_aviso?.trim() || null;
     for (const campo of CAMPOS_PERCENTUAL) {
       const v = (dto as any)[campo];
       if (v !== undefined) (data as any)[campo] = new Prisma.Decimal(v);

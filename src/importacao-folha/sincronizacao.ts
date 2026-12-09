@@ -78,17 +78,35 @@ export async function sincronizarCadastro(
   // 2) Cadastros vigentes ativos: chave (matricula, nomeUpper) -> departamento.
   const ativos = await prisma.cadastroColaboradores.findMany({
     where: { ativo: true, vigencia_final: null },
-    select: { matricula: true, nome: true, departamento_folha: true },
+    select: {
+      matricula: true,
+      nome: true,
+      departamento_folha: true,
+      whatsapp: true,
+      nome_aviso: true,
+    },
   });
-  const ativosMap = new Map<string, { departamento: string }>();
+  // WhatsApp e nome no aviso vêm junto para a nova versão (mudança de
+  // departamento) herdar o contato da escala.
+  const ativosMap = new Map<
+    string,
+    { departamento: string; whatsapp: string | null; nome_aviso: string | null }
+  >();
   for (const a of ativos) {
     const mat = (a.matricula ?? '').trim();
     const nome = up(a.nome);
-    ativosMap.set(`${mat}|${nome}`, { departamento: up(a.departamento_folha) });
+    ativosMap.set(`${mat}|${nome}`, {
+      departamento: up(a.departamento_folha),
+      whatsapp: a.whatsapp,
+      nome_aviso: a.nome_aviso,
+    });
   }
 
   const mesAnterior = calcularMesAnterior(competencia);
-  const novos: typeof importados = [];
+  const novos: ((typeof importados)[number] & {
+    whatsapp?: string | null;
+    nome_aviso?: string | null;
+  })[] = [];
   const fecharVigencia: { matricula: string; nome: string }[] = [];
 
   for (const row of importados) {
@@ -101,7 +119,7 @@ export async function sincronizarCadastro(
       if (banco.departamento !== row.departamento_folha) {
         // Mudança de departamento: fecha o antigo e cria nova versão.
         fecharVigencia.push({ matricula: row.matricula, nome: row.nome });
-        novos.push(row);
+        novos.push({ ...row, whatsapp: banco.whatsapp, nome_aviso: banco.nome_aviso });
         resultado.total_mudanca_dept += 1;
       } else {
         resultado.total_ja_existentes += 1;
@@ -140,6 +158,8 @@ export async function sincronizarCadastro(
           percentual_corporativo: new Prisma.Decimal(0),
           ativo: true,
           observacao: null,
+          whatsapp: c.whatsapp ?? null,
+          nome_aviso: c.nome_aviso ?? null,
           data_cadastro: new Date(),
           vigencia_inicial: competencia,
           vigencia_final: null,

@@ -7,11 +7,12 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
 
 /** Converte 'true'/'false'/'1'/'0' (query string) em booleano. */
-const toBool = ({ value }: { value: unknown }) => {
+export const toBool =({ value }: { value: unknown }) => {
   if (typeof value === 'boolean') return value;
   if (value === 'true' || value === '1') return true;
   if (value === 'false' || value === '0') return false;
@@ -119,4 +120,22 @@ export class AtualizarColaboradorDto {
   @IsOptional()
   @IsString()
   observacao?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'WhatsApp do aviso da escala; aceita máscara, grava só dígitos com 55. Vazio limpa.',
+    example: '(65) 99999-9999',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  whatsapp?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Como o colaborador é chamado no aviso da escala; vazio usa o primeiro nome.',
+    example: 'Zé',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60, { message: 'Nome no aviso: até 60 caracteres.' })
+  nome_aviso?: string | null;
 }

@@ -25,6 +25,7 @@
     "@nestjs/core": "^11.1.7",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-fastify": "^11.2.1",
+    "@nestjs/schedule": "^12.0.4",
     "@nestjs/swagger": "^11.4.7",
     "@nestjs/throttler": "^6.5.0",
     "@prisma/client": "^5.22.0",

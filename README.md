@@ -43,8 +43,20 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 | `JWT_SECRET` | **Deve ser o mesmo segredo com que a intranet (sistema-service) assina o `auth_token`.** Senão o token do login não valida aqui. |
 | `APP_TOKEN` | Token estático legado (fallback de autenticação, sem identidade). |
 | `LEGACY_APP_TOKEN_ENABLED` | `true` mantém o APP_TOKEN funcionando. |
+| `JWT_EXPIRES_IN` | Validade do token (padrão `12h`). |
 | `PORT` | 8000 |
+| `PUBLIC_URL` | URL pública do serviço. |
+| `PASTA_UPLOAD` | Pasta temporária dos PDFs da folha (`arquivos/entrada`). |
 | `CORS_ORIGIN` | Origens permitidas, separadas por vírgula. |
+| `RUNNER_URL` | Escala: URL do runner do assistente WhatsApp (.146), sem barra no fim. Sem ela (ou sem o token) o envio responde 400 `RUNNER_NAO_CONFIGURADO` e a agenda pula. |
+| `IA_RUNNER_TOKEN` | Escala: a mesma `IA_RUNNER_TOKEN` do runner, enviada no cabeçalho `x-ia-token`. |
+| `ESCALA_RESUMO_USUARIO_ID` | Escala: `usuario_id` da intranet de quem recebe o resumo de cada passada. |
+| `ESCALA_TESTE_TELEFONE` | Escala: telefone (só dígitos, com 55) que recebe tudo no modo teste; vazio = teste recusado (400 `TESTE_SEM_TELEFONE`). |
+| `ESCALA_PAUSA_MIN_MS` / `ESCALA_PAUSA_MAX_MS` | Escala: pausa aleatória entre duas mensagens (padrão 5000 a 10000). |
+| `ESCALA_AVISO_ATIVO` | Escala: `true` liga a agenda do sábado; qualquer outro valor = só envio manual. |
+| `AVISOS_SERVICE_URL` | avisos-service (aviso `pessoal.escala.envio_falhou`); vazio = o serviço sobe e não emite. |
+| `AVISOS_APP_TOKEN` | Token do avisos-service, se ele exigir. |
+| `AVISOS_DRY_RUN` | `1` = os avisos só vão para o log. |
 
 ## Endpoints
 
@@ -54,7 +66,10 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 | GET | `/colaboradores` | Lista (filtros: `ativo`, `vigentes`, `semAlocacao`, `busca`) |
 | GET | `/colaboradores/:id` | Detalhe |
 | GET | `/colaboradores/pendencias/sem-alocacao` | Vigentes sem tipo de alocação |
-| PATCH | `/colaboradores/:id` | Atualiza alocação e percentuais (valida soma=100% se `RATEIO_FIXO`) |
+| PATCH | `/colaboradores/:id` | Atualiza alocação e percentuais (valida soma=100% se `RATEIO_FIXO`); também `whatsapp` (só dígitos; 10/11 dígitos ganham o 55; inválido → 400 `WHATSAPP_INVALIDO`; vazio limpa) e `nome_aviso` (até 60; vazio → primeiro nome) |
+| GET | `/escala/avisos/previa?semana=AAAA-MM-DD` | O que cada pessoa receberia na semana (tipo, texto ou motivo, cadastro e WhatsApp); não envia nem grava |
+| POST | `/escala/avisos/enviar` | `{semana, teste?}` → 202; dispara a passada completa em segundo plano (409 se já há uma em curso) |
+| GET | `/escala/avisos?semana=AAAA-MM-DD` | Linhas gravadas em `EscalaAviso` na semana (status de cada pessoa) |
 | POST | `/importacao/processar-arquivos` | Upload de PDF(s) → processa em background |
 | GET | `/importacao/status/:jobId` | Progresso do job |
 | GET | `/importacao/logs` | Histórico (`LogImportacao`) |
@@ -182,6 +197,90 @@ no demonstrativo de assinatura. Mecânica por papel:
 - **Vendedor** e **supervisor do atacado**: reduz a base do canal e escala a
   comissão proporcionalmente (`fator = base_real / total_vendido`); não altera a
   participação do mix 1 usada na meta.
+
+## Escala: aviso semanal da folga
+
+No sábado, cada colaborador de folga móvel recebe pelo WhatsApp o dia da folga da
+semana seguinte. O envio passa pelo runner do assistente (`POST /colaborador/enviar`);
+o resumo de cada passada vai pelo `POST /pessoal/enviar` do mesmo runner. Código em
+`src/escala/` (regras puras em `aviso-regras.ts`, orquestração em `passada.ts`,
+banco/runner/agenda em `escala-aviso.service.ts`). SQL cru, sem model no Prisma.
+
+### Tabelas (`sql/09_escala_aviso.sql`)
+
+| Tabela | O que guarda |
+|---|---|
+| `CadastroColaboradores` | Colunas novas `whatsapp varchar(20)` (só dígitos, com 55) e `nome_aviso varchar(60)`. A sincronização da folha copia as duas quando a linha muda de departamento. |
+| `EscalaDia` | Uma linha por pessoa e dia **sem trabalho**: `matricula`, `nome`, `data`, `codigo` (`F` folga, `FE` férias, `D` domingo, `X` empresa fechada), `movel` (folga muda de dia). Dia de trabalho não tem linha. Chave matrícula + nome + data. |
+| `EscalaAviso` | Uma linha por pessoa e semana (`semana` = segunda-feira): `tipo`, `status`, `detalhe`, `texto`, `tentativas`, `criado_em`, `enviado_em`. Índice único matrícula + nome + semana: a mesma semana não sai duas vezes. |
+
+Escala e cadastro se ligam por matrícula + nome (maiúsculas, sem espaço nas
+pontas), com a linha vigente e ativa do cadastro.
+
+**`tipo`:** `sabado_fechado` (sábado com `X`: todos recebem, móvel e fixa, folga no
+sábado), `folga`, `folgas`, `retorno_ferias`, `inicio_ferias` (enviam); `ferias`
+(segunda a sábado só com `FE`/`X`) e `sem_folga` (erro de escala) gravam sem enviar;
+`folga_fixa` não envia nem grava.
+
+**`status`:** `pendente` (gravado antes de enviar; também quando o runner responde 504, o WhatsApp
+não confirmou e a mensagem pode ter saído: não reenvia), `enviado`, `sem_telefone` (sem
+cadastro vigente ou sem `whatsapp`), `sem_whatsapp` (runner respondeu 422: número sem
+conta), `erro` (conexão, tempo esgotado, 5xx: tenta de novo), `erro_definitivo`
+(runner respondeu 400), `ferias`, `sem_folga`.
+
+### Passadas e horários (sábado, fuso America/Cuiaba)
+
+| Horário | Passada | Trata |
+|---|---|---|
+| 08:00 | completa | Quem ainda não tem linha, e quem está em `erro`, `sem_telefone` ou `sem_whatsapp` |
+| 08:10 a 11:50, de 10 em 10 min | repetição | `erro` e quem ainda não tem linha (e reenvia o resumo que não foi entregue) |
+| 12:00 | repetição, última | Igual; se sobrou `erro`/`pendente` ou o resumo não saiu, emite o aviso de falha. Se outra passada ainda estiver rodando, a última roda assim que ela terminar |
+
+A semana alvo é a segunda-feira seguinte. Só roda com `ESCALA_AVISO_ATIVO=true`; o
+envio manual (`POST /escala/avisos/enviar`) roda sempre a passada completa. Uma
+mensagem por vez, com pausa aleatória entre `ESCALA_PAUSA_MIN_MS` e
+`ESCALA_PAUSA_MAX_MS`. Depois de 3 falhas seguidas do runner (erro ou 504), o resto da passada não
+chama o runner e fica em `erro` para a repetição seguinte. As rotas `/escala/*` não
+passam pelo proxy da intranet: só chamada direta ao serviço, com o `APP_TOKEN`. Sem nenhuma linha de `EscalaDia` na semana, ninguém recebe e o
+resumo avisa "Escala da semana de dd/mm/aaaa não está carregada".
+
+**Resumo:** ao fim de cada passada que tratou alguém, para
+`ESCALA_RESUMO_USUARIO_ID`: `Escala da semana de 14/12: 29 enviados, 1 de férias. Não
+receberam: Fulano (sem WhatsApp cadastrado), ...`. Se não for entregue, a próxima
+passada reenvia.
+
+**Aviso `pessoal.escala.envio_falhou`** (avisos-service, sino, alvo
+`/pessoal/colaboradores`, com os nomes de quem não recebeu): emitido na passada das
+12h. A regra **nasce desligada**; ligar em `/avisos/config` da intranet.
+
+**Teste** (`teste: true`): tudo vai para `ESCALA_TESTE_TELEFONE`, cada mensagem com a
+linha `[teste · para NOME]`; nada é gravado em `EscalaAviso` e a resposta automática
+não é registrada.
+
+### Roteiro do primeiro envio
+
+1. **Antes de publicar o serviço**, aplicar à mão no SQL Server BI
+   `sql/09_escala_aviso.sql`. O Prisma passa a ler `whatsapp` e `nome_aviso`; sem as
+   colunas, a lista de colaboradores quebra.
+2. Publicar o runner do assistente na .146 (rota `POST /colaborador/enviar`).
+3. Publicar o pessoal-service com `RUNNER_URL`, `IA_RUNNER_TOKEN`,
+   `ESCALA_RESUMO_USUARIO_ID`, `ESCALA_TESTE_TELEFONE`, `AVISOS_SERVICE_URL` (e
+   `AVISOS_APP_TOKEN` se preciso), **sem** `ESCALA_AVISO_ATIVO`.
+4. Aplicar a carga `sql/10_escala_carga_dez_jan.sql` (14/12/2026 a 31/01/2027) e
+   preencher os WhatsApp em **Pessoal › Colaboradores**.
+5. `GET /escala/avisos/previa?semana=2026-12-14`: conferir tipo e texto de cada pessoa
+   e quem está sem WhatsApp. Medir o tempo da resposta (a consulta lê uma semana pelo
+   índice `IX_EscalaDia_data`; deve ficar bem abaixo de 2 s).
+6. `POST /escala/avisos/enviar` com `{ "semana": "2026-12-14", "teste": true }`:
+   conferir as mensagens e o resumo no telefone de teste.
+7. Ligar `ESCALA_AVISO_ATIVO=true` no serviço e a regra `pessoal.escala.envio_falhou`
+   em `/avisos/config`.
+8. **Reenviar à mão depois de corrigir um telefone:** corrigir o WhatsApp na tela e
+   chamar `POST /escala/avisos/enviar` com `{ "semana": "AAAA-MM-DD" }` (sem `teste`).
+   A passada completa só manda para quem está em `erro`, `sem_telefone` ou
+   `sem_whatsapp`; quem já recebeu não recebe de novo. `erro_definitivo` e `pendente`
+   não são reenviados: conferir o `detalhe` em `GET /escala/avisos?semana=` e, se for
+   o caso, apagar a linha da pessoa em `EscalaAviso` (SQL manual) antes de disparar.
 
 ## Comportamento da importação (igual ao sistema Python anterior)
 
