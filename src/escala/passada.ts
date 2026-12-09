@@ -18,7 +18,8 @@
   - pendente, enviado, erro_definitivo, ferias e sem_folga nunca são reenviados.
     ponytail: linha pendente que sobrou de uma queda não é resgatada (reenviar
     poderia duplicar); aparece no resumo como "envio não confirmado".
-  - Teste: nada é gravado; toda mensagem e o resumo vão para o telefone de teste.
+  - Teste: nada é gravado; toda mensagem e o resumo vão para o telefone de teste,
+    inclusive a de quem ainda não tem WhatsApp no cadastro (a linha de teste avisa).
 
   Banco, runner, pausa e estado entre passadas chegam injetados (deps), para a
   passada ser testada sem banco nem WhatsApp.
@@ -74,6 +75,9 @@ const REENVIA: Record<OpcoesPassada['modo'], StatusAviso[]> = {
 /** Erros seguidos do runner que encerram as chamadas da passada. */
 export const FALHAS_SEGUIDAS = 3;
 
+/** Teto de caracteres do texto em POST /colaborador/enviar do runner (acima disso ele responde 400). */
+const LIMITE_TEXTO_RUNNER = 1000;
+
 const MOTIVOS: Partial<Record<StatusAviso, string>> = {
   sem_telefone: 'sem WhatsApp cadastrado',
   sem_whatsapp: 'número sem WhatsApp',
@@ -125,7 +129,7 @@ export async function executarPassada(deps: PassadaDeps, opcoes: OpcoesPassada) 
   // Resumo: no teste vai ao telefone de teste e não mexe no pendente.
   const entregarResumo = async (texto: string) => {
     if (teste) {
-      await runner.enviarColaborador({ telefone: deps.telefoneTeste ?? '', texto: `[teste · resumo]\n${texto}`, registrar_resposta: false }).catch(() => null);
+      await runner.enviarColaborador({ telefone: deps.telefoneTeste ?? '', texto: `[teste · resumo]\n${texto}`.slice(0, LIMITE_TEXTO_RUNNER), registrar_resposta: false }).catch(() => null);
       return;
     }
     const ok = await runner.enviarResumo(texto).catch(() => false);
@@ -185,7 +189,9 @@ export async function executarPassada(deps: PassadaDeps, opcoes: OpcoesPassada) 
 
     let status: StatusAviso;
     let detalhe: string | null = null;
-    if (!cad?.whatsapp) {
+    // No teste o destino é o telefone de teste: quem não tem WhatsApp no cadastro também sai.
+    const telefone = teste ? deps.telefoneTeste || null : cad?.whatsapp || null;
+    if (!telefone) {
       status = 'sem_telefone';
       detalhe = cad ? null : 'sem cadastro vigente';
     } else if (falhasSeguidas >= FALHAS_SEGUIDAS) {
@@ -195,8 +201,8 @@ export async function executarPassada(deps: PassadaDeps, opcoes: OpcoesPassada) 
       if (envios++) await deps.pausa();
       try {
         const r = await runner.enviarColaborador({
-          telefone: teste ? deps.telefoneTeste ?? '' : cad.whatsapp,
-          texto: teste ? `[teste · para ${p.nome}]\n${decisao.texto}` : decisao.texto,
+          telefone,
+          texto: teste ? `[teste · para ${p.nome}${cad?.whatsapp ? '' : ' · sem WhatsApp cadastrado'}]\n${decisao.texto}` : decisao.texto,
           resposta: RESPOSTA_AUTOMATICA,
           registrar_resposta: !teste,
         });

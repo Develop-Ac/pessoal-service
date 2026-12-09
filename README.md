@@ -255,7 +255,9 @@ passada reenvia.
 
 **Teste** (`teste: true`): tudo vai para `ESCALA_TESTE_TELEFONE`, cada mensagem com a
 linha `[teste · para NOME]`; nada é gravado em `EscalaAviso` e a resposta automática
-não é registrada.
+não é registrada. Quem ainda não tem WhatsApp no cadastro também sai no teste, com
+`[teste · para NOME · sem WhatsApp cadastrado]`. O resumo do teste é cortado em 1.000
+caracteres (limite da rota do runner).
 
 ### Roteiro do primeiro envio
 

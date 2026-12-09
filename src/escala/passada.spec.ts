@@ -195,6 +195,18 @@ test('teste: tudo para o telefone de teste, com prefixo, sem registrar resposta 
   assert.equal(c.resumos.length, 0, 'resumo não vai ao responsável');
 });
 
+test('teste: quem não tem WhatsApp no cadastro também vai ao telefone de teste, e o resumo cabe no limite do runner', async () => {
+  const nomes = Array.from({ length: 40 }, (_, i) => `COLABORADOR DE NOME COMPRIDO ${String.fromCharCode(65 + (i % 26))}${i}`);
+  // runner em 502: todo mundo entra na lista de "não receberam" e o resumo passaria de 1.000 caracteres
+  const c = cenario({ dias: escala(nomes), cadastro: [], respostas: { '5565900000000': { status: 502 } } });
+  await executarPassada(c.deps, { semana: SEMANA, modo: 'completa', teste: true });
+  assert.equal(c.chamadas[0].telefone, '5565900000000');
+  assert.ok(c.chamadas[0].texto.startsWith(`[teste · para ${nomes[0]} · sem WhatsApp cadastrado]\n`));
+  const resumo = c.chamadas[c.chamadas.length - 1].texto;
+  assert.ok(resumo.startsWith('[teste · resumo]\n') && resumo.length <= 1000, `resumo com ${resumo.length} caracteres`);
+  assert.equal(c.escritas.length, 0);
+});
+
 test('última passada com erro sobrando → avisarFalha com os nomes; sem erro → não chama', async () => {
   const c = cenario({
     dias: escala(['ANA SOUZA', 'BRUNO LIMA']),
