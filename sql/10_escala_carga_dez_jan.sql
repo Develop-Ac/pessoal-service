@@ -1,6 +1,6 @@
 -- Carga da escala 5x2 de 14/12/2026 a 31/01/2027 para o aviso semanal pelo WhatsApp.
--- Gerado em 09/12/2026 a partir da planilha final da escala. Aplicar à mão no banco BI, DEPOIS do 09_escala_aviso.sql.
--- 53 pessoas (30 com folga móvel), 966 linhas. Dia de trabalho não tem linha.
+-- Gerado em 10/12/2026 a partir da planilha final da escala. Aplicar à mão no banco BI, DEPOIS do 09_escala_aviso.sql.
+-- 53 pessoas (30 com folga móvel), 965 linhas. Dia de trabalho não tem linha.
 -- Pode ser aplicado de novo: apaga o período e grava outra vez.
 -- ATENÇÃO: 7 pessoas da escala ainda não estão no cadastro de colaboradores (falta importar a folha em que aparecem):
 --    251  MATHEUS SILVA DE SIQUEIRA
@@ -303,7 +303,6 @@ INSERT INTO dbo.EscalaDia (matricula, nome, data, codigo, movel) VALUES
   ('239', 'PAULO GABRIEL DA SILVA MOURA', '2027-01-24', 'D', 1),
   ('239', 'PAULO GABRIEL DA SILVA MOURA', '2027-01-28', 'F', 1),
   ('239', 'PAULO GABRIEL DA SILVA MOURA', '2027-01-31', 'D', 1),
-  ('202', 'ITALO YANN SANTOS SOUSA', '2026-12-14', 'F', 1),
   ('202', 'ITALO YANN SANTOS SOUSA', '2026-12-20', 'D', 1),
   ('202', 'ITALO YANN SANTOS SOUSA', '2026-12-25', 'X', 1),
   ('202', 'ITALO YANN SANTOS SOUSA', '2026-12-26', 'X', 1),
@@ -516,10 +515,10 @@ INSERT INTO dbo.EscalaDia (matricula, nome, data, codigo, movel) VALUES
   ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-01', 'X', 1),
   ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-02', 'X', 1),
   ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-03', 'D', 1),
-  ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-09', 'F', 1);
+  ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-09', 'F', 1),
+  ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-10', 'D', 1);
 
 INSERT INTO dbo.EscalaDia (matricula, nome, data, codigo, movel) VALUES
-  ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-10', 'D', 1),
   ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-13', 'F', 1),
   ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-17', 'D', 1),
   ('130', 'LIZANDRA SEGALIN PATROCINIO PEREIRA', '2027-01-23', 'F', 1),
