@@ -94,6 +94,14 @@ const up = (s: string | null | undefined) => (s ?? '').trim().toUpperCase();
 /** Liga escala, cadastro e aviso: matrícula + nome em maiúsculas. */
 export const chave = (matricula: string | null | undefined, nome: string) => `${(matricula ?? '').toString().trim()}|${up(nome)}`;
 
+/** Resposta do runner em POST /colaborador/enviar → status gravado no aviso. */
+export function statusDoRunner(r: { status: number; erro?: string }): { status: StatusAviso; detalhe: string | null } {
+  if (r.status === 200) return { status: 'enviado', detalhe: null };
+  if (r.status === 422) return { status: 'sem_whatsapp', detalhe: null };
+  if (r.status === 504) return { status: 'pendente', detalhe: 'sem resposta do WhatsApp; conferir com o colaborador' };
+  return { status: r.status === 400 ? 'erro_definitivo' : 'erro', detalhe: `HTTP ${r.status}${r.erro ? `: ${r.erro}` : ''}`.slice(0, 500) };
+}
+
 const semAcento = (s: string) => up(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 
 /**
@@ -231,15 +239,7 @@ export async function executarPassada(deps: PassadaDeps, opcoes: OpcoesPassada) 
           resposta: RESPOSTA_AUTOMATICA,
           registrar_resposta: !teste,
         });
-        if (r.status === 200) status = 'enviado';
-        else if (r.status === 422) status = 'sem_whatsapp';
-        else if (r.status === 504) {
-          status = 'pendente';
-          detalhe = 'sem resposta do WhatsApp; conferir com o colaborador';
-        } else {
-          status = r.status === 400 ? 'erro_definitivo' : 'erro';
-          detalhe = `HTTP ${r.status}${r.erro ? `: ${r.erro}` : ''}`.slice(0, 500);
-        }
+        ({ status, detalhe } = statusDoRunner(r));
       } catch (e: any) {
         status = 'erro';
         detalhe = String(e?.message ?? e).slice(0, 500);

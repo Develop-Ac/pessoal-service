@@ -346,3 +346,12 @@ test('semana já começada (envio atrasado): o texto fala "esta semana"', async 
   await executarPassada(d.deps, { semana: SEMANA, modo: 'completa' });
   assert.match(d.chamadas[0].texto, /a sua folga para a semana que vem será/);
 });
+
+test('statusDoRunner: 200 enviado, 422 sem WhatsApp, 504 pendente, 400 definitivo, o resto erro com o motivo', () => {
+  const { statusDoRunner } = require('../../dist/escala/passada');
+  assert.deepEqual(statusDoRunner({ status: 200 }), { status: 'enviado', detalhe: null });
+  assert.deepEqual(statusDoRunner({ status: 422 }), { status: 'sem_whatsapp', detalhe: null });
+  assert.equal(statusDoRunner({ status: 504 }).status, 'pendente');
+  assert.equal(statusDoRunner({ status: 400 }).status, 'erro_definitivo');
+  assert.deepEqual(statusDoRunner({ status: 502, erro: 'WhatsApp indisponível' }), { status: 'erro', detalhe: 'HTTP 502: WhatsApp indisponível' });
+});

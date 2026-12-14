@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ehSegunda } from './aviso-regras';
 import { EnviarAvisosDto, SemanaQuery } from './escala.dto';
@@ -54,5 +54,31 @@ export class EscalaController {
   async listar(@Query() q: SemanaQuery) {
     exigirSegunda(q.semana);
     return this.service.listar(q.semana);
+  }
+}
+
+/**
+ * Aviso da escala de UMA pessoa, pelo botão da tela Pessoal › Colaboradores.
+ * Fica sob /colaboradores para passar pelo proxy da intranet com as travas de
+ * lá: sessão para ver a prévia, Editar em /pessoal/colaboradores para enviar.
+ */
+@ApiTags('Escala')
+@Controller('colaboradores')
+export class EscalaColaboradorController {
+  constructor(private readonly service: EscalaAvisoService) {}
+
+  @Get(':id/aviso-escala')
+  @ApiOperation({ summary: 'Prévia do aviso da escala de um colaborador na semana (não envia nem grava)' })
+  previa(@Param('id', ParseIntPipe) id: number, @Query() q: SemanaQuery) {
+    exigirSegunda(q.semana);
+    return this.service.previaIndividual(id, q.semana);
+  }
+
+  @Post(':id/aviso-escala')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Envia agora o aviso da escala da semana a um colaborador e grava o resultado' })
+  enviar(@Param('id', ParseIntPipe) id: number, @Body() dto: SemanaQuery) {
+    exigirSegunda(dto.semana);
+    return this.service.enviarIndividual(id, dto.semana);
   }
 }

@@ -22,12 +22,12 @@
     logo que ela terminar. O envio manual por POST /escala/avisos/enviar não depende da
     variável.
 */
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AvisosService } from '../common/avisos/avisos.module';
-import { decidirAviso, diasDaSemana, formatarData, hojeCuiaba, segundaSeguinte } from './aviso-regras';
+import { RESPOSTA_AUTOMATICA, decidirAviso, diasDaSemana, formatarData, hojeCuiaba, segundaSeguinte } from './aviso-regras';
 import {
   AvisoLinha,
   CadastroVigente,
@@ -40,6 +40,7 @@ import {
   chave,
   escolherPessoas,
   executarPassada,
+  statusDoRunner,
 } from './passada';
 
 const TEMPO_RUNNER_MS = 120_000;
@@ -201,6 +202,85 @@ export class EscalaAvisoService {
     const pessoas = agruparPessoas(await this.repo.diasDaSemana(semana));
     const { chaves, problemas } = escolherPessoas(pessoas, termos);
     return { chaves, problemas, nomes: chaves.map((k) => pessoas.get(k)!.nome) };
+  }
+
+  /* ============================== ENVIO INDIVIDUAL ============================== */
+
+  /** Uma pessoa do cadastro (id da tela de colaboradores) na semana: o aviso que caberia a ela e o último envio gravado. */
+  private async individual(id: number, semana: string) {
+    const [cad] = await this.prisma.$queryRaw<CadastroVigente[]>(Prisma.sql`
+      SELECT matricula, UPPER(LTRIM(RTRIM(nome))) AS nome, whatsapp, nome_aviso
+      FROM dbo.CadastroColaboradores WHERE id = ${id}`);
+    if (!cad) throw new NotFoundException({ error: 'COLABORADOR_NAO_ENCONTRADO', message: 'Colaborador não encontrado.' });
+    const p = agruparPessoas(await this.repo.diasDaSemana(semana)).get(chave(cad.matricula, cad.nome));
+    const decisao = p ? decidirAviso({ nome: p.nome, nome_aviso: cad.nome_aviso, movel: p.movel }, semana, p.codigos, hojeCuiaba() >= semana) : null;
+    // O aviso é gravado com a matrícula e o nome da escala (os mesmos da passada do sábado).
+    const [ultimo] = !p ? [] : await this.prisma.$queryRaw<{ id: number; status: StatusAviso; enviado_em: Date | null }[]>(Prisma.sql`
+      SELECT id, status, enviado_em FROM dbo.EscalaAviso
+      WHERE matricula = ${p.matricula} AND nome = ${p.nome} AND semana = CAST(${semana} AS date)`);
+    return { cad, p, decisao, ultimo: ultimo ?? null };
+  }
+
+  /**
+   * Prévia do aviso de uma pessoa, para a janela de confirmação da tela.
+   * `motivo` quando não há o que enviar: sem_escala (pessoa fora da escala da
+   * semana), ferias, sem_folga ou folga_fixa.
+   */
+  async previaIndividual(id: number, semana: string) {
+    const { cad, decisao, ultimo } = await this.individual(id, semana);
+    return {
+      semana,
+      nome: cad.nome,
+      envia: !!decisao?.envia,
+      texto: decisao?.envia ? decisao.texto : null,
+      motivo: decisao?.envia ? null : decisao?.tipo ?? 'sem_escala',
+      ultimo: ultimo ? { status: ultimo.status, enviado_em: ultimo.enviado_em } : null,
+    };
+  }
+
+  /**
+   * Envia agora o aviso da semana a uma pessoa (botão da tela de colaboradores)
+   * e grava o resultado em EscalaAviso. É decisão de quem clicou: manda mesmo
+   * que a pessoa já tenha recebido o aviso da semana. Gravado como enviado, a
+   * passada do sábado da mesma semana não manda de novo.
+   */
+  async enviarIndividual(id: number, semana: string) {
+    const { cad, p, decisao, ultimo } = await this.individual(id, semana);
+    if (!p || !decisao?.envia) {
+      throw new BadRequestException({ error: 'SEM_AVISO', message: 'Não há aviso de escala para este colaborador na semana.' });
+    }
+    if (!cad.whatsapp) throw new BadRequestException({ error: 'SEM_WHATSAPP', message: 'Colaborador sem WhatsApp no cadastro.' });
+    if (!this.runnerConfigurado()) {
+      throw new BadRequestException({ error: 'RUNNER_NAO_CONFIGURADO', message: 'RUNNER_URL e IA_RUNNER_TOKEN não configurados.' });
+    }
+    let resultado: ReturnType<typeof statusDoRunner>;
+    try {
+      resultado = statusDoRunner(
+        await this.runner.enviarColaborador({ telefone: cad.whatsapp, texto: decisao.texto, resposta: RESPOSTA_AUTOMATICA, registrar_resposta: true }),
+      );
+    } catch (e: any) {
+      resultado = { status: 'erro', detalhe: String(e?.message ?? e).slice(0, 500) };
+    }
+    const { status, detalhe } = resultado;
+    const enviado = status === 'enviado' ? 1 : 0;
+    if (ultimo) {
+      await this.prisma.$executeRaw(Prisma.sql`
+        UPDATE dbo.EscalaAviso
+        SET tipo = ${decisao.tipo}, texto = ${decisao.texto}, status = ${status}, detalhe = ${detalhe}, tentativas = tentativas + 1,
+            enviado_em = CASE WHEN ${enviado} = 1 THEN GETDATE() ELSE enviado_em END
+        WHERE id = ${ultimo.id}`);
+    } else {
+      try {
+        await this.prisma.$executeRaw(Prisma.sql`
+          INSERT INTO dbo.EscalaAviso (matricula, nome, semana, tipo, status, detalhe, texto, enviado_em)
+          VALUES (${p.matricula}, ${p.nome}, CAST(${semana} AS date), ${decisao.tipo}, ${status}, ${detalhe}, ${decisao.texto},
+                  CASE WHEN ${enviado} = 1 THEN GETDATE() END)`);
+      } catch (e) {
+        if (!ehDuplicada(e)) throw e; // a passada gravou a pessoa no meio do envio: a mensagem saiu, a linha é dela
+      }
+    }
+    this.logger.log(`Envio individual da semana ${semana} para ${cad.nome}: ${status}`);
+    return { status, detalhe };
   }
 
   /** Dispara a passada em segundo plano; outra em curso → 409. */

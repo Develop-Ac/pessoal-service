@@ -269,6 +269,13 @@ e fica gravada, então ela não recebe de novo na passada do sábado da mesma se
 **Envio atrasado:** quando a semana pedida já começou (envio manual de segunda em diante),
 o texto troca "semana que vem" por "esta semana".
 
+**Envio individual pela tela:** em Pessoal › Colaboradores, o botão **Escala** de cada linha
+abre a mensagem que a pessoa vai receber (esta semana ou a que vem) e só envia no clique.
+Rotas: `GET /colaboradores/:id/aviso-escala?semana=` (prévia, não grava) e
+`POST /colaboradores/:id/aviso-escala` com `{ "semana": "AAAA-MM-DD" }` (envia e grava em
+`EscalaAviso`). Pela intranet o POST exige Editar em `/pessoal/colaboradores`. Manda mesmo
+para quem já recebeu na semana; gravado como enviado, a passada do sábado não repete.
+
 ### Roteiro do primeiro envio
 
 1. **Antes de publicar o serviço**, aplicar à mão no SQL Server BI
