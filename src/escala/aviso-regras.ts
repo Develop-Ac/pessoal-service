@@ -90,8 +90,9 @@ function listar(partes: string[]): string {
 /**
  * Decide o aviso da pessoa para a semana que começa em `segunda`.
  * `codigos` mapeia data (AAAA-MM-DD) → código; dia sem chave é trabalho.
+ * `estaSemana`: a semana do aviso já começou; troca "semana que vem" por "esta semana".
  */
-export function decidirAviso(pessoa: PessoaAviso, segunda: string, codigos: Record<string, string>): DecisaoAviso {
+export function decidirAviso(pessoa: PessoaAviso, segunda: string, codigos: Record<string, string>, estaSemana = false): DecisaoAviso {
   const semana = diasDaSemana(segunda);
   const segASab = semana.slice(0, 6);
   const sabado = semana[5];
@@ -99,7 +100,11 @@ export function decidirAviso(pessoa: PessoaAviso, segunda: string, codigos: Reco
   const nome = nomeTratamento(pessoa.nome, pessoa.nome_aviso);
   const feriadosUteis = semana.slice(0, 5).filter((d) => cod(d) === 'X');
   const feriasSemanaToda = segASab.every((d) => cod(d) === 'FE' || cod(d) === 'X') && segASab.some((d) => cod(d) === 'FE');
-  const fechar = (...frases: string[]) => [...frases, FECHO].join(' ');
+  // Aviso mandado com a semana já começada (envio manual atrasado): o texto fala da semana corrente.
+  const fechar = (...frases: string[]) => {
+    const texto = [...frases, FECHO].join(' ');
+    return estaSemana ? texto.replace('para a semana que vem', 'para esta semana').replace('na semana que vem', 'nesta semana') : texto;
+  };
 
   // Sábado fechado: todos da escala folgam no sábado, móvel ou fixa.
   if (cod(sabado) === 'X') {

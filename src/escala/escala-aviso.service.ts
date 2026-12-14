@@ -38,6 +38,7 @@ import {
   StatusAviso,
   agruparPessoas,
   chave,
+  escolherPessoas,
   executarPassada,
 } from './passada';
 
@@ -181,7 +182,7 @@ export class EscalaAvisoService {
     const porChave = new Map(cadastro.map((c) => [chave(c.matricula, c.nome), c]));
     return [...agruparPessoas(dias)].map(([k, p]) => {
       const cad = porChave.get(k);
-      const d = decidirAviso({ nome: p.nome, nome_aviso: cad?.nome_aviso, movel: p.movel }, semana, p.codigos);
+      const d = decidirAviso({ nome: p.nome, nome_aviso: cad?.nome_aviso, movel: p.movel }, semana, p.codigos, hojeCuiaba() >= semana);
       return {
         matricula: p.matricula,
         nome: p.nome,
@@ -195,6 +196,13 @@ export class EscalaAvisoService {
     });
   }
 
+  /** Resolve os nomes pedidos num envio só para alguns contra a escala da semana (ver escolherPessoas). */
+  async escolher(semana: string, termos: string[]) {
+    const pessoas = agruparPessoas(await this.repo.diasDaSemana(semana));
+    const { chaves, problemas } = escolherPessoas(pessoas, termos);
+    return { chaves, problemas, nomes: chaves.map((k) => pessoas.get(k)!.nome) };
+  }
+
   /** Dispara a passada em segundo plano; outra em curso → 409. */
   iniciarPassada(opcoes: OpcoesPassada) {
     if (this.emAndamento) {
@@ -206,6 +214,7 @@ export class EscalaAvisoService {
       runner: this.runner,
       pausa: () => this.pausa(),
       telefoneTeste: process.env.ESCALA_TESTE_TELEFONE || null,
+      hoje: hojeCuiaba(),
       estado: this.estado,
       avisarFalha: (semana, nomes) =>
         this.avisos.emitir('escala.envio_falhou', {

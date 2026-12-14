@@ -59,11 +59,14 @@ export interface PassadaDeps {
   };
   pausa(): Promise<void>;
   telefoneTeste?: string | null;
+  /** Hoje em Cuiabá (AAAA-MM-DD): semana já começada muda o texto para "esta semana". */
+  hoje?: string;
   estado: { resumoPendente: string | null };
   avisarFalha?(semana: string, nomes: string[]): void;
 }
 
-export interface OpcoesPassada { semana: string; modo: 'completa' | 'repeticao'; teste?: boolean; ultima?: boolean }
+/** `apenas`: chaves (matrícula + nome) de quem entra na passada; sem ele, todos da escala da semana. */
+export interface OpcoesPassada { semana: string; modo: 'completa' | 'repeticao'; teste?: boolean; ultima?: boolean; apenas?: string[] }
 
 export interface ResultadoPessoa { nome: string; tipo: TipoAviso; status: StatusAviso | null; detalhe: string | null }
 
@@ -90,6 +93,27 @@ const MOTIVOS: Partial<Record<StatusAviso, string>> = {
 const up = (s: string | null | undefined) => (s ?? '').trim().toUpperCase();
 /** Liga escala, cadastro e aviso: matrícula + nome em maiúsculas. */
 export const chave = (matricula: string | null | undefined, nome: string) => `${(matricula ?? '').toString().trim()}|${up(nome)}`;
+
+const semAcento = (s: string) => up(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+
+/**
+ * Envio só para alguns: cada termo é um pedaço do nome (sem diferenciar maiúscula
+ * nem acento) e precisa bater em exatamente uma pessoa da escala da semana.
+ * Devolve as chaves escolhidas e, por termo com problema, o motivo (ninguém ou
+ * mais de uma pessoa): com qualquer problema o envio não deve começar.
+ */
+export function escolherPessoas(pessoas: Map<string, { nome: string }>, termos: string[]) {
+  const chaves: string[] = [];
+  const problemas: string[] = [];
+  for (const termo of termos) {
+    const t = semAcento(termo);
+    const achados = t ? [...pessoas].filter(([, p]) => semAcento(p.nome).includes(t)) : [];
+    if (achados.length === 1) chaves.push(achados[0][0]);
+    else if (!achados.length) problemas.push(`"${termo}": ninguém com esse nome na escala da semana`);
+    else problemas.push(`"${termo}": bate em ${achados.length} pessoas (${achados.map(([, p]) => p.nome).join(', ')})`);
+  }
+  return { chaves: [...new Set(chaves)], problemas };
+}
 
 /** Agrupa os dias por pessoa (matrícula + nome); móvel se qualquer linha da semana for móvel. */
 export function agruparPessoas(dias: DiaEscala[]) {
@@ -156,8 +180,9 @@ export async function executarPassada(deps: PassadaDeps, opcoes: OpcoesPassada) 
   let envios = 0;
   let falhasSeguidas = 0;
   for (const [k, p] of pessoas) {
+    if (opcoes.apenas && !opcoes.apenas.includes(k)) continue;
     const cad = cadastro.get(k);
-    const decisao = decidirAviso({ nome: p.nome, nome_aviso: cad?.nome_aviso, movel: p.movel }, semana, p.codigos);
+    const decisao = decidirAviso({ nome: p.nome, nome_aviso: cad?.nome_aviso, movel: p.movel }, semana, p.codigos, !!deps.hoje && deps.hoje >= semana);
     const existente = avisos.get(k);
     const resultado: ResultadoPessoa = { nome: p.nome, tipo: decisao.tipo, status: existente?.status ?? null, detalhe: null };
     resultados.push(resultado);

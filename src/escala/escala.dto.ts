@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsBoolean, IsOptional, Matches } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsOptional, IsString, Matches } from 'class-validator';
 import { toBool } from '../colaboradores/colaboradores.dto';
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -19,4 +19,15 @@ export class EnviarAvisosDto extends SemanaQuery {
   @Transform(toBool)
   @IsBoolean()
   teste?: boolean;
+
+  @ApiPropertyOptional({
+    example: ['MANOEL CARLOS', 'JHAYMES'],
+    description: 'Envia só para estas pessoas: pedaço do nome, cada um batendo em exatamente uma pessoa da escala da semana',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(60)
+  @IsString({ each: true })
+  nomes?: string[];
 }

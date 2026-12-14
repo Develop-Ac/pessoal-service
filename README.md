@@ -259,6 +259,16 @@ não é registrada. Quem ainda não tem WhatsApp no cadastro também sai no test
 `[teste · para NOME · sem WhatsApp cadastrado]`. O resumo do teste é cortado em 1.000
 caracteres (limite da rota do runner).
 
+**Só para alguns** (`nomes: ["MANOEL CARLOS", "JHAYMES"]`): a passada trata apenas essas
+pessoas. Cada item é um pedaço do nome (sem diferenciar maiúscula nem acento) e precisa
+bater em exatamente uma pessoa da escala da semana; se algum não bater, ou bater em mais
+de uma, o pedido é recusado (400 `NOMES_INVALIDOS`, com a lista) e nada é enviado. Vale
+com ou sem `teste`. Sem `teste` é envio de verdade: a mensagem vai ao WhatsApp da pessoa
+e fica gravada, então ela não recebe de novo na passada do sábado da mesma semana.
+
+**Envio atrasado:** quando a semana pedida já começou (envio manual de segunda em diante),
+o texto troca "semana que vem" por "esta semana".
+
 ### Roteiro do primeiro envio
 
 1. **Antes de publicar o serviço**, aplicar à mão no SQL Server BI

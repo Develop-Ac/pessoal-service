@@ -30,8 +30,8 @@ export class EscalaController {
 
   @Post('enviar')
   @HttpCode(202)
-  @ApiOperation({ summary: 'Dispara a passada completa da semana em segundo plano (teste: só para ESCALA_TESTE_TELEFONE)' })
-  enviar(@Body() dto: EnviarAvisosDto) {
+  @ApiOperation({ summary: 'Dispara a passada completa da semana em segundo plano (teste: só para ESCALA_TESTE_TELEFONE; nomes: só para algumas pessoas)' })
+  async enviar(@Body() dto: EnviarAvisosDto) {
     exigirSegunda(dto.semana);
     const teste = dto.teste === true;
     if (teste && !process.env.ESCALA_TESTE_TELEFONE) {
@@ -40,8 +40,13 @@ export class EscalaController {
     if (!this.service.runnerConfigurado()) {
       throw new BadRequestException({ error: 'RUNNER_NAO_CONFIGURADO', message: 'RUNNER_URL e IA_RUNNER_TOKEN não configurados.' });
     }
-    this.service.iniciarPassada({ semana: dto.semana, modo: 'completa', teste });
-    return { iniciada: true, semana: dto.semana, teste };
+    // Envio só para alguns: nome que não bate, ou bate em mais de uma pessoa, recusa o pedido inteiro.
+    const escolha = dto.nomes ? await this.service.escolher(dto.semana, dto.nomes) : null;
+    if (escolha?.problemas.length) {
+      throw new BadRequestException({ error: 'NOMES_INVALIDOS', message: escolha.problemas.join('; ') });
+    }
+    this.service.iniciarPassada({ semana: dto.semana, modo: 'completa', teste, apenas: escolha?.chaves });
+    return { iniciada: true, semana: dto.semana, teste, pessoas: escolha ? escolha.nomes : 'todas' };
   }
 
   @Get()

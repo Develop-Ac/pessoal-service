@@ -307,3 +307,42 @@ test('montarResumo: pendente vira "envio não confirmado" e sem_folga aparece', 
     'Escala da semana de 14/12: 0 enviados. Não receberam: Ana Souza (envio não confirmado), Bruno Lima (sem folga na escala).',
   );
 });
+
+test('envio só para alguns: quem ficou de fora não é chamado nem gravado, e recebe na passada completa seguinte', async () => {
+  const { agruparPessoas, escolherPessoas } = require('../../dist/escala/passada');
+  const dias = escala(['ANA SOUZA', 'BRUNO LIMA', 'CARLA DIAS']);
+  const c = cenario({
+    dias,
+    cadastro: [cad('1', 'ANA SOUZA', '5565911111111'), cad('2', 'BRUNO LIMA', '5565922222222'), cad('3', 'CARLA DIAS', '5565933333333')],
+  });
+  const { chaves, problemas } = escolherPessoas(agruparPessoas(dias), ['bruno']);
+  assert.deepEqual(problemas, []);
+  await executarPassada(c.deps, { semana: SEMANA, modo: 'completa', apenas: chaves });
+  assert.deepEqual(c.chamadas.map((ch) => ch.telefone), ['5565922222222']);
+  assert.deepEqual(c.linhas.map((l) => l.nome), ['BRUNO LIMA']);
+  assert.deepEqual(c.resumos, ['Escala da semana de 14/12: 1 enviado.']);
+  await executarPassada(c.deps, { semana: SEMANA, modo: 'completa' });
+  assert.deepEqual(c.chamadas.map((ch) => ch.telefone), ['5565922222222', '5565911111111', '5565933333333'], 'o Bruno não recebe de novo');
+});
+
+test('escolherPessoas: sem acento nem maiúscula; termo sem ninguém ou com mais de uma pessoa vira problema', () => {
+  const { escolherPessoas } = require('../../dist/escala/passada');
+  const pessoas = new Map([['1|JOSE AUGUSTO LIMA', { nome: 'JOSE AUGUSTO LIMA' }], ['2|JOSE CARLOS REIS', { nome: 'JOSE CARLOS REIS' }]]);
+  assert.deepEqual(escolherPessoas(pessoas, ['josé  augusto', 'Reis']), { chaves: ['1|JOSE AUGUSTO LIMA', '2|JOSE CARLOS REIS'], problemas: [] });
+  const r = escolherPessoas(pessoas, ['jose', 'maria', ' ']);
+  assert.deepEqual(r.chaves, []);
+  assert.equal(r.problemas.length, 3);
+  assert.match(r.problemas[0], /bate em 2 pessoas \(JOSE AUGUSTO LIMA, JOSE CARLOS REIS\)/);
+  assert.match(r.problemas[1], /ninguém com esse nome/);
+});
+
+test('semana já começada (envio atrasado): o texto fala "esta semana"', async () => {
+  const c = cenario({ dias: escala(['ANA SOUZA']), cadastro: [cad('1', 'ANA SOUZA', '5565911111111')] });
+  c.deps.hoje = '2026-12-14';
+  await executarPassada(c.deps, { semana: SEMANA, modo: 'completa' });
+  assert.match(c.chamadas[0].texto, /^Olá Ana, a sua folga para esta semana será na terça-feira dia 15\/12\/2026\./);
+  const d = cenario({ dias: escala(['ANA SOUZA']), cadastro: [cad('1', 'ANA SOUZA', '5565911111111')] });
+  d.deps.hoje = '2026-12-12';
+  await executarPassada(d.deps, { semana: SEMANA, modo: 'completa' });
+  assert.match(d.chamadas[0].texto, /a sua folga para a semana que vem será/);
+});
