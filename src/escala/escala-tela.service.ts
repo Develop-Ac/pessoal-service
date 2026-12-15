@@ -283,7 +283,7 @@ export class EscalaTelaService {
 
   /** Muda o código de um período de uma pessoa ativa da escala; devolve o que mudou e as semanas já avisadas. */
   async alterarDias(
-    dto: { matricula: string; nome: string; de: string; ate: string; codigo: string; motivo: string },
+    dto: { matricula: string; nome: string; de: string; ate: string; codigo: string; motivo?: string },
     usuario: { id: string; nome: string },
   ) {
     const [pessoa] = await this.prisma.$queryRaw<{ matricula: string; nome: string; movel: boolean | number }[]>(Prisma.sql`
@@ -317,7 +317,7 @@ export class EscalaTelaService {
       }
       await tx.$executeRaw(Prisma.sql`
         INSERT INTO dbo.EscalaLog (matricula, nome, data, de, para, motivo, usuario_id, usuario_nome, lote) VALUES
-        ${Prisma.join(p.mudancas.map((m) => Prisma.sql`(${matricula}, ${nome}, CAST(${m.data} AS date), ${m.de}, ${m.para}, ${dto.motivo}, ${usuario.id}, ${usuario.nome}, ${lote})`))}`);
+        ${Prisma.join(p.mudancas.map((m) => Prisma.sql`(${matricula}, ${nome}, CAST(${m.data} AS date), ${m.de}, ${m.para}, ${dto.motivo ?? ''}, ${usuario.id}, ${usuario.nome}, ${lote})`))}`);
       return { lote, ...p };
     });
     if (!plano) return { lote: null, alterados: [], semanas_avisadas: [] };

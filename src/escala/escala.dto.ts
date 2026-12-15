@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Length, Matches, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from 'class-validator';
 import { toBool } from '../colaboradores/colaboradores.dto';
 import { CODIGOS_ALTERACAO } from './alteracao';
 
@@ -77,11 +77,12 @@ export class AlterarDiasDto {
   @IsIn(CODIGOS_ALTERACAO, { message: "codigo: use '', F, FE, A ou X." })
   codigo!: string;
 
-  @ApiProperty({ example: 'Troca de folga pedida pelo líder' })
+  @ApiPropertyOptional({ example: 'Troca de folga', description: 'Opcional: a tela só manda na troca de folga' })
+  @IsOptional()
   @Transform(aparar)
   @IsString()
-  @Length(3, 300, { message: 'motivo: de 3 a 300 caracteres.' })
-  motivo!: string;
+  @MaxLength(300, { message: 'motivo: até 300 caracteres.' })
+  motivo?: string;
 }
 
 /** Pessoa do cadastro (matrícula + nome), como em EscalaDia. */

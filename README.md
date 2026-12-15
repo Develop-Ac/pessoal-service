@@ -74,7 +74,7 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 | GET | `/escala/lideres/previa?data=AAAA-MM-DD` | Por equipe móvel: se envia, motivo, líderes e o texto de cada um; não envia nem grava |
 | POST | `/escala/lideres/enviar` | `{data, teste?}` → 202; dispara a passada completa do aviso ao líder em segundo plano (409 se já há uma passada da escala em curso) |
 | GET | `/escala/grade?mes=AAAA-MM` | Grade do mês: equipes, líderes, pessoas ativas e o código de cada dia sem trabalho |
-| PUT | `/escala/dias` | `{matricula, nome, de, ate, codigo, motivo}` → altera o período, grava em `EscalaLog` e devolve as semanas já avisadas |
+| PUT | `/escala/dias` | `{matricula, nome, de, ate, codigo, motivo?}` → altera o período, grava em `EscalaLog` e devolve as semanas já avisadas |
 | GET | `/escala/log?de=&ate=&pessoa=&pagina=` | Histórico das alterações (50 por página, mais nova primeiro) |
 | GET | `/escala/equipes` | Equipes com líderes e pessoas, inclusive inativas |
 | PUT | `/escala/equipes/:id/lideres` | `{lideres: [{matricula, nome}]}` → troca os líderes da equipe |
@@ -316,7 +316,7 @@ Rotas `GET /escala/grade`, `PUT /escala/dias`, `GET /escala/log`, `GET /escala/e
   `x-usuario-nome` (nome com `encodeURIComponent`, cortado em 120 caracteres), que o
   proxy manda. Faltando um, ou nome mal codificado: 400 `USUARIO_NAO_INFORMADO`.
 - **Alterar dias** (`PUT /escala/dias`): código `""` (trabalho), `F`, `FE`, `A` ou `X`,
-  período de até 62 dias, motivo de 3 a 300 caracteres. Trabalho no domingo vira `D`.
+  período de até 62 dias, motivo opcional de até 300 caracteres (a tela só manda na troca de folga; sem motivo o histórico grava vazio). Trabalho no domingo vira `D`.
   Pessoa fora de `EscalaPessoa` ativa: 404 `PESSOA_FORA_DA_ESCALA`; período ou código
   inválido: 400 `ALTERACAO_INVALIDA`. Grava `EscalaDia` e `EscalaLog` na mesma transação
   e devolve `semanas_avisadas` (semanas do período com aviso de sábado já enviado), para
