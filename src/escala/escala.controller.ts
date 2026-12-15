@@ -1,8 +1,9 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ehSegunda } from './aviso-regras';
-import { EnviarAvisosDto, SemanaQuery } from './escala.dto';
+import { DataQuery, EnviarAvisosDto, EnviarLiderDto, SemanaQuery } from './escala.dto';
 import { EscalaAvisoService } from './escala-aviso.service';
+import { EscalaLiderService } from './escala-lider.service';
 
 /** A semana do aviso é sempre identificada pela segunda-feira. */
 function exigirSegunda(semana: string) {
@@ -54,6 +55,40 @@ export class EscalaController {
   async listar(@Query() q: SemanaQuery) {
     exigirSegunda(q.semana);
     return this.service.listar(q.semana);
+  }
+}
+
+/**
+ * Aviso diário ao líder (equipes de folga móvel). Como /escala/avisos, o proxy
+ * do front recusa estas rotas: só são chamadas direto no serviço, com o APP_TOKEN.
+ */
+@ApiTags('Escala')
+@Controller('escala/lideres')
+export class EscalaLiderController {
+  constructor(
+    private readonly service: EscalaLiderService,
+    private readonly aviso: EscalaAvisoService,
+  ) {}
+
+  @Get('previa')
+  @ApiOperation({ summary: 'Prévia do aviso ao líder no dia: por equipe móvel, se envia, o motivo, os líderes e o texto (não envia nem grava)' })
+  previa(@Query() q: DataQuery) {
+    return this.service.previa(q.data);
+  }
+
+  @Post('enviar')
+  @HttpCode(202)
+  @ApiOperation({ summary: 'Dispara a passada completa do aviso ao líder no dia em segundo plano (teste: só para ESCALA_TESTE_TELEFONE)' })
+  enviar(@Body() dto: EnviarLiderDto) {
+    const teste = dto.teste === true;
+    if (teste && !process.env.ESCALA_TESTE_TELEFONE) {
+      throw new BadRequestException({ error: 'TESTE_SEM_TELEFONE', message: 'Defina ESCALA_TESTE_TELEFONE para enviar em modo de teste.' });
+    }
+    if (!this.aviso.runnerConfigurado()) {
+      throw new BadRequestException({ error: 'RUNNER_NAO_CONFIGURADO', message: 'RUNNER_URL e IA_RUNNER_TOKEN não configurados.' });
+    }
+    this.service.iniciarPassada({ data: dto.data, modo: 'completa', teste });
+    return { iniciada: true, data: dto.data, teste };
   }
 }
 

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  RESPOSTA_AUTOMATICA, decidirAviso, diaComArtigo, diasDaSemana, ehSegunda, formatarData, hojeCuiaba, nomeTratamento, segundaSeguinte,
+  RESPOSTA_AUTOMATICA, decidirAviso, diaComArtigo, diasDaSemana, ehSegunda, formatarData, hojeCuiaba, nomeTratamento, segundaDaSemana, segundaSeguinte,
 } from './aviso-regras.ts';
 
 const FECHO = 'Qualquer dúvida entre em contato com o seu líder ou o RH da empresa.';
@@ -105,4 +105,32 @@ test('datas', () => {
   assert.equal(diaComArtigo('2026-12-15'), 'na terça-feira');
   assert.equal(hojeCuiaba(new Date('2026-12-12T03:30:00Z')), '2026-12-11');
   assert.match(RESPOSTA_AUTOMATICA, /^Este número só envia a escala\./);
+});
+
+test('atestado: semana toda em A (ou A com X/FE, sem F) não avisa e grava atestado', () => {
+  const sem = ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19'];
+  const atestado = { envia: false, tipo: 'atestado', grava: true };
+  assert.deepEqual(decidirAviso(movel, '2026-12-14', Object.fromEntries(sem.map((d) => [d, 'A']))), atestado);
+  const misto = { '2026-12-14': 'FE', '2026-12-15': 'FE', '2026-12-16': 'A', '2026-12-17': 'A', '2026-12-18': 'X', '2026-12-19': 'A' };
+  assert.deepEqual(decidirAviso(movel, '2026-12-14', misto), atestado);
+  // sábado fechado: o ramo do sábado também respeita o atestado, inclusive para quem tem folga fixa
+  const sabX = { ...Object.fromEntries(sem.map((d) => [d, 'A'])), '2026-12-19': 'X' };
+  assert.deepEqual(decidirAviso(movel, '2026-12-14', sabX), atestado);
+  assert.deepEqual(decidirAviso(fixa, '2026-12-14', sabX), atestado);
+});
+
+test('atestado em parte da semana: com F avisa a folga, sem F é sem_folga; folga fixa segue folga_fixa', () => {
+  const r = decidirAviso(movel, '2026-12-14', { '2026-12-14': 'A', '2026-12-15': 'A', '2026-12-17': 'F' });
+  assert.equal(r.tipo, 'folga');
+  assert.equal(r.envia && r.texto, `Olá Maria, a sua folga para a semana que vem será na quinta-feira dia 17/12/2026. ${FECHO}`);
+  assert.deepEqual(decidirAviso(movel, '2026-12-14', { '2026-12-14': 'A', '2026-12-15': 'A' }), { envia: false, tipo: 'sem_folga', grava: true });
+  const todaA = Object.fromEntries(['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19'].map((d) => [d, 'A']));
+  assert.deepEqual(decidirAviso(fixa, '2026-12-14', todaA), { envia: false, tipo: 'folga_fixa', grava: false });
+});
+
+test('segundaDaSemana: segunda da semana de segunda a domingo', () => {
+  assert.equal(segundaDaSemana('2026-12-14'), '2026-12-14');
+  assert.equal(segundaDaSemana('2026-12-17'), '2026-12-14');
+  assert.equal(segundaDaSemana('2026-12-20'), '2026-12-14', 'domingo fecha a semana');
+  assert.equal(segundaDaSemana('2027-01-01'), '2026-12-28', 'virada de ano');
 });

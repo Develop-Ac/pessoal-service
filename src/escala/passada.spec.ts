@@ -355,3 +355,15 @@ test('statusDoRunner: 200 enviado, 422 sem WhatsApp, 504 pendente, 400 definitiv
   assert.equal(statusDoRunner({ status: 400 }).status, 'erro_definitivo');
   assert.deepEqual(statusDoRunner({ status: 502, erro: 'WhatsApp indisponível' }), { status: 'erro', detalhe: 'HTTP 502: WhatsApp indisponível' });
 });
+
+test('pessoa de atestado a semana toda: grava atestado, não chama o runner e o resumo conta', async () => {
+  const dias = escala(['ANA SOUZA']);
+  for (const data of ['2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19']) {
+    dias.push({ matricula: '9', nome: 'EVA MOTA', data, codigo: 'A', movel: 1 });
+  }
+  const c = cenario({ dias, cadastro: [cad('1', 'ANA SOUZA', '5565911111111'), cad('9', 'EVA MOTA', '5565999999999')] });
+  await executarPassada(c.deps, { semana: SEMANA, modo: 'completa' });
+  assert.deepEqual(c.chamadas.map((ch) => ch.telefone), ['5565911111111']);
+  assert.equal(c.linhas.find((l) => l.nome === 'EVA MOTA').status, 'atestado');
+  assert.equal(c.resumos[0], 'Escala da semana de 14/12: 1 enviado, 1 de atestado.');
+});

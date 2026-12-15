@@ -15,7 +15,7 @@
     para a repetição.
   - Runner 504 (WAHA não respondeu ao envio, a mensagem pode ter saído): fica em
     pendente, sem reenvio, e aparece como "envio não confirmado".
-  - pendente, enviado, erro_definitivo, ferias e sem_folga nunca são reenviados.
+  - pendente, enviado, erro_definitivo, ferias, atestado e sem_folga nunca são reenviados.
     ponytail: linha pendente que sobrou de uma queda não é resgatada (reenviar
     poderia duplicar); aparece no resumo como "envio não confirmado".
   - Teste: nada é gravado; toda mensagem e o resumo vão para o telefone de teste,
@@ -28,12 +28,13 @@ import { decidirAviso, formatarData, RESPOSTA_AUTOMATICA, type TipoAviso } from 
 
 export type StatusAviso =
   | 'pendente' | 'enviado' | 'sem_telefone' | 'sem_whatsapp' | 'erro'
-  | 'erro_definitivo' | 'ferias' | 'sem_folga';
+  | 'erro_definitivo' | 'ferias' | 'atestado' | 'sem_folga';
 
 /** Linha de dbo.EscalaDia (só dias que não são de trabalho). */
 export interface DiaEscala { matricula: string; nome: string; data: string; codigo: string; movel: boolean | number }
 /** Linha vigente de dbo.CadastroColaboradores (nome já em maiúsculas, sem espaço nas pontas). */
-export interface CadastroVigente { matricula: string | null; nome: string; whatsapp: string | null; nome_aviso: string | null }
+/** Linha vigente e ativa de dbo.CadastroColaboradores; whatsapp em branco vem nulo. */
+export interface CadastroVigente { id?: number; matricula: string | null; nome: string; whatsapp: string | null; nome_aviso: string | null }
 /** Linha de dbo.EscalaAviso. */
 export interface AvisoLinha { id: number; matricula: string; nome: string; status: StatusAviso }
 export interface NovaLinha { matricula: string; nome: string; semana: string; tipo: TipoAviso; texto?: string; status?: StatusAviso }
@@ -48,7 +49,7 @@ export interface PassadaDeps {
     /** Volta a linha para pendente (soma tentativas) se ainda estiver em statusAnterior; false se outra passada pegou. */
     reivindicar(id: number, statusAnterior: StatusAviso): Promise<boolean>;
     atualizar(id: number, dados: { status: StatusAviso; detalhe: string | null; enviado: boolean }): Promise<void>;
-    /** Grava ferias/sem_folga; ignora se já existe. true quando gravou. */
+    /** Grava ferias/atestado/sem_folga; ignora se já existe. true quando gravou. */
     inserirSemEnvio(linha: NovaLinha): Promise<boolean>;
   };
   runner: {
@@ -70,7 +71,7 @@ export interface OpcoesPassada { semana: string; modo: 'completa' | 'repeticao';
 
 export interface ResultadoPessoa { nome: string; tipo: TipoAviso; status: StatusAviso | null; detalhe: string | null }
 
-const REENVIA: Record<OpcoesPassada['modo'], StatusAviso[]> = {
+export const REENVIA: Record<OpcoesPassada['modo'], StatusAviso[]> = {
   completa: ['erro', 'sem_telefone', 'sem_whatsapp'],
   repeticao: ['erro'],
 };
@@ -79,9 +80,9 @@ const REENVIA: Record<OpcoesPassada['modo'], StatusAviso[]> = {
 export const FALHAS_SEGUIDAS = 3;
 
 /** Teto de caracteres do texto em POST /colaborador/enviar do runner (acima disso ele responde 400). */
-const LIMITE_TEXTO_RUNNER = 1000;
+export const LIMITE_TEXTO_RUNNER = 1000;
 
-const MOTIVOS: Partial<Record<StatusAviso, string>> = {
+export const MOTIVOS: Partial<Record<StatusAviso, string>> = {
   sem_telefone: 'sem WhatsApp cadastrado',
   sem_whatsapp: 'número sem WhatsApp',
   erro: 'falha no envio',
@@ -147,6 +148,8 @@ export function montarResumo(semana: string, linhas: { nome: string; status: Sta
   const faltas = linhas.filter((l) => l.status && MOTIVOS[l.status]).map((l) => `${nomeCompleto(l.nome)} (${MOTIVOS[l.status!]})`);
   let texto = `Escala da semana de ${formatarData(semana).slice(0, 5)}: ${enviados} ${enviados === 1 ? 'enviado' : 'enviados'}`;
   if (ferias) texto += `, ${ferias} de férias`;
+  const atestado = linhas.filter((l) => l.status === 'atestado').length;
+  if (atestado) texto += `, ${atestado} de atestado`;
   texto += '.';
   if (faltas.length) texto += ` Não receberam: ${faltas.join(', ')}.`;
   return texto;
@@ -197,7 +200,7 @@ export async function executarPassada(deps: PassadaDeps, opcoes: OpcoesPassada) 
 
     if (!decisao.envia) {
       if (!decisao.grava || existente) continue;
-      const status = decisao.tipo === 'ferias' ? 'ferias' : 'sem_folga';
+      const status = decisao.tipo === 'ferias' || decisao.tipo === 'atestado' ? decisao.tipo : 'sem_folga';
       if (teste || (await repo.inserirSemEnvio({ matricula: p.matricula, nome: p.nome, semana, tipo: decisao.tipo, status }))) {
         resultado.status = status;
         tratados++;

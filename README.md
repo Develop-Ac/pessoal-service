@@ -54,7 +54,8 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 | `ESCALA_TESTE_TELEFONE` | Escala: telefone (só dígitos, com 55) que recebe tudo no modo teste; vazio = teste recusado (400 `TESTE_SEM_TELEFONE`). |
 | `ESCALA_PAUSA_MIN_MS` / `ESCALA_PAUSA_MAX_MS` | Escala: pausa aleatória entre duas mensagens (padrão 5000 a 10000). |
 | `ESCALA_AVISO_ATIVO` | Escala: `true` liga a agenda do sábado; qualquer outro valor = só envio manual. |
-| `AVISOS_SERVICE_URL` | avisos-service (aviso `pessoal.escala.envio_falhou`); vazio = o serviço sobe e não emite. |
+| `ESCALA_LIDER_ATIVO` | Escala: `true` liga a agenda do aviso diário ao líder (7h00 a 7h50, segunda a sábado); qualquer outro valor = só envio manual. |
+| `AVISOS_SERVICE_URL` | avisos-service (avisos `pessoal.escala.envio_falhou` e `pessoal.escala.lider_falhou`); vazio = o serviço sobe e não emite. |
 | `AVISOS_APP_TOKEN` | Token do avisos-service, se ele exigir. |
 | `AVISOS_DRY_RUN` | `1` = os avisos só vão para o log. |
 
@@ -70,6 +71,16 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 | GET | `/escala/avisos/previa?semana=AAAA-MM-DD` | O que cada pessoa receberia na semana (tipo, texto ou motivo, cadastro e WhatsApp); não envia nem grava |
 | POST | `/escala/avisos/enviar` | `{semana, teste?}` → 202; dispara a passada completa em segundo plano (409 se já há uma em curso) |
 | GET | `/escala/avisos?semana=AAAA-MM-DD` | Linhas gravadas em `EscalaAviso` na semana (status de cada pessoa) |
+| GET | `/escala/lideres/previa?data=AAAA-MM-DD` | Por equipe móvel: se envia, motivo, líderes e o texto de cada um; não envia nem grava |
+| POST | `/escala/lideres/enviar` | `{data, teste?}` → 202; dispara a passada completa do aviso ao líder em segundo plano (409 se já há uma passada da escala em curso) |
+| GET | `/escala/grade?mes=AAAA-MM` | Grade do mês: equipes, líderes, pessoas ativas e o código de cada dia sem trabalho |
+| PUT | `/escala/dias` | `{matricula, nome, de, ate, codigo, motivo}` → altera o período, grava em `EscalaLog` e devolve as semanas já avisadas |
+| GET | `/escala/log?de=&ate=&pessoa=&pagina=` | Histórico das alterações (50 por página, mais nova primeiro) |
+| GET | `/escala/equipes` | Equipes com líderes e pessoas, inclusive inativas |
+| PUT | `/escala/equipes/:id/lideres` | `{lideres: [{matricula, nome}]}` → troca os líderes da equipe |
+| POST / PATCH | `/escala/pessoas` | Inclui / altera pessoa da escala (equipe, função, móvel, ativo) |
+| GET | `/colaboradores/:id/aviso-escala?semana=` | Prévia do aviso de sábado de uma pessoa |
+| POST | `/colaboradores/:id/aviso-escala` | `{semana}` → envia o aviso de uma pessoa e grava em `EscalaAviso` |
 | POST | `/importacao/processar-arquivos` | Upload de PDF(s) → processa em background |
 | GET | `/importacao/status/:jobId` | Progresso do job |
 | GET | `/importacao/logs` | Histórico (`LogImportacao`) |
@@ -205,28 +216,38 @@ semana seguinte. O envio passa pelo runner do assistente (`POST /colaborador/env
 o resumo de cada passada vai pelo `POST /pessoal/enviar` do mesmo runner. Código em
 `src/escala/` (regras puras em `aviso-regras.ts`, orquestração em `passada.ts`,
 banco/runner/agenda em `escala-aviso.service.ts`). SQL cru, sem model no Prisma.
+A mesma pasta tem a tela de escala da intranet (`escala-tela.controller.ts`,
+`escala-tela.service.ts`, `alteracao.ts`) e o aviso diário ao líder
+(`passada-lider.ts`, `escala-lider.service.ts`).
 
-### Tabelas (`sql/09_escala_aviso.sql`)
+### Tabelas (`sql/09_escala_aviso.sql` e `sql/12_escala_tela.sql`)
 
 | Tabela | O que guarda |
 |---|---|
 | `CadastroColaboradores` | Colunas novas `whatsapp varchar(20)` (só dígitos, com 55) e `nome_aviso varchar(60)`. A sincronização da folha copia as duas quando a linha muda de departamento. |
-| `EscalaDia` | Uma linha por pessoa e dia **sem trabalho**: `matricula`, `nome`, `data`, `codigo` (`F` folga, `FE` férias, `D` domingo, `X` empresa fechada), `movel` (folga muda de dia). Dia de trabalho não tem linha. Chave matrícula + nome + data. |
+| `EscalaDia` | Uma linha por pessoa e dia **sem trabalho**: `matricula`, `nome`, `data`, `codigo` (`F` folga, `FE` férias, `A` atestado, `D` domingo, `X` empresa fechada), `movel` (folga muda de dia), `pela_tela` (`sql/12`: 1 = gravada pela tela, 0 = carga da escala). Dia de trabalho não tem linha. Chave matrícula + nome + data. O `sql/12` recria a CHECK como `CK_EscalaDia_codigo` aceitando `A`. |
 | `EscalaAviso` | Uma linha por pessoa e semana (`semana` = segunda-feira): `tipo`, `status`, `detalhe`, `texto`, `tentativas`, `criado_em`, `enviado_em`. Índice único matrícula + nome + semana: a mesma semana não sai duas vezes. |
+| `EscalaEquipe` (`sql/12`) | Equipes da escala: `id`, `nome` (único), `ordem`, `movel` (equipe de folga móvel; só essas recebem o aviso ao líder). |
+| `EscalaPessoa` (`sql/12`) | Uma linha por pessoa da escala (chave matrícula + nome): `equipe_id`, `funcao`, `movel`, `ordem`, `ativo`. O aviso de sábado lê `movel` daqui (cai no `movel` de `EscalaDia` se a pessoa não estiver na tabela) e ignora quem tem `ativo = 0`. |
+| `EscalaEquipeLider` (`sql/12`) | Líderes de cada equipe: `equipe_id`, `matricula`, `nome`. Equipe pode ter mais de um líder ou nenhum. |
+| `EscalaLog` (`sql/12`) | Uma linha por dia alterado na tela: `matricula`, `nome`, `data`, `de`, `para` (nulo = trabalho), `motivo`, `usuario_id`, `usuario_nome`, `lote` (mesmo valor para os dias de uma alteração), `criado_em`. |
+| `EscalaAvisoLider` (`sql/12`) | Uma linha por equipe, dia e líder: `status`, `detalhe`, `texto`, `tentativas`, `criado_em`, `enviado_em`. Índice único equipe + data + líder: o mesmo dia não sai duas vezes ao mesmo líder. |
 
 Escala e cadastro se ligam por matrícula + nome (maiúsculas, sem espaço nas
 pontas), com a linha vigente e ativa do cadastro.
 
 **`tipo`:** `sabado_fechado` (sábado com `X`: todos recebem, móvel e fixa, folga no
 sábado), `folga`, `folgas`, `retorno_ferias`, `inicio_ferias` (enviam); `ferias`
-(segunda a sábado só com `FE`/`X`) e `sem_folga` (erro de escala) gravam sem enviar;
-`folga_fixa` não envia nem grava.
+(segunda a sábado só com `FE`/`X`), `atestado` (segunda a sábado só com `A`/`FE`/`X`,
+com algum `A`) e `sem_folga` (erro de escala) gravam sem enviar; `folga_fixa` não
+envia nem grava. Semana com `A` só em parte dos dias segue as regras de folga.
 
 **`status`:** `pendente` (gravado antes de enviar; também quando o runner responde 504, o WhatsApp
 não confirmou e a mensagem pode ter saído: não reenvia), `enviado`, `sem_telefone` (sem
 cadastro vigente ou sem `whatsapp`), `sem_whatsapp` (runner respondeu 422: número sem
 conta), `erro` (conexão, tempo esgotado, 5xx: tenta de novo), `erro_definitivo`
-(runner respondeu 400), `ferias`, `sem_folga`.
+(runner respondeu 400), `ferias`, `atestado`, `sem_folga`. O resumo conta à parte
+"N de atestado".
 
 ### Passadas e horários (sábado, fuso America/Cuiaba)
 
@@ -240,8 +261,14 @@ A semana alvo é a segunda-feira seguinte. Só roda com `ESCALA_AVISO_ATIVO=true
 envio manual (`POST /escala/avisos/enviar`) roda sempre a passada completa. Uma
 mensagem por vez, com pausa aleatória entre `ESCALA_PAUSA_MIN_MS` e
 `ESCALA_PAUSA_MAX_MS`. Depois de 3 falhas seguidas do runner (erro ou 504), o resto da passada não
-chama o runner e fica em `erro` para a repetição seguinte. As rotas `/escala/*` não
-passam pelo proxy da intranet: só chamada direta ao serviço, com o `APP_TOKEN`. Sem nenhuma linha de `EscalaDia` na semana, ninguém recebe e o
+chama o runner e fica em `erro` para a repetição seguinte. As rotas `/escala/avisos*`
+e `/escala/lideres*` não passam pelo proxy da intranet: só chamada direta ao serviço,
+com o `APP_TOKEN`; as demais rotas `/escala/*` são as da tela e passam pelo proxy. O
+aviso de sábado e o aviso ao líder dividem uma trava única no processo: enquanto uma
+passada de qualquer das duas roda, o envio manual responde 409 `PASSADA_EM_ANDAMENTO` e
+a passada agendada é pulada (a última de cada aviso, 12h no sábado e 7h50 no do líder,
+fica adiada e roda quando a trava solta). Sem nenhuma linha da carga em `EscalaDia` na
+semana (`pela_tela = 0`; o que foi lançado pela tela não conta), ninguém recebe e o
 resumo avisa "Escala da semana de dd/mm/aaaa não está carregada".
 
 **Resumo:** ao fim de cada passada que tratou alguém, para
@@ -275,6 +302,54 @@ Rotas: `GET /colaboradores/:id/aviso-escala?semana=` (prévia, não grava) e
 `POST /colaboradores/:id/aviso-escala` com `{ "semana": "AAAA-MM-DD" }` (envia e grava em
 `EscalaAviso`). Pela intranet o POST exige Editar em `/pessoal/colaboradores`. Manda mesmo
 para quem já recebeu na semana; gravado como enviado, a passada do sábado não repete.
+Pela tela de escala (reaviso depois de alterar uma semana já avisada) o proxy aceita
+também Editar em `/pessoal/escala`.
+
+### Tela de escala (Pessoal › Escala)
+
+Rotas `GET /escala/grade`, `PUT /escala/dias`, `GET /escala/log`, `GET /escala/equipes`,
+`PUT /escala/equipes/:id/lideres`, `POST /escala/pessoas` e `PATCH /escala/pessoas`
+(contrato na lista de Endpoints e no Swagger). Passam pelo proxy da intranet.
+
+- **Identidade:** toda gravação (`PUT /escala/dias`, `PUT /escala/equipes/:id/lideres`,
+  `POST`/`PATCH /escala/pessoas`) exige os cabeçalhos `x-usuario-id` (id da sessão) e
+  `x-usuario-nome` (nome com `encodeURIComponent`, cortado em 120 caracteres), que o
+  proxy manda. Faltando um, ou nome mal codificado: 400 `USUARIO_NAO_INFORMADO`.
+- **Alterar dias** (`PUT /escala/dias`): código `""` (trabalho), `F`, `FE`, `A` ou `X`,
+  período de até 62 dias, motivo de 3 a 300 caracteres. Trabalho no domingo vira `D`.
+  Pessoa fora de `EscalaPessoa` ativa: 404 `PESSOA_FORA_DA_ESCALA`; período ou código
+  inválido: 400 `ALTERACAO_INVALIDA`. Grava `EscalaDia` e `EscalaLog` na mesma transação
+  e devolve `semanas_avisadas` (semanas do período com aviso de sábado já enviado), para
+  a tela oferecer o reaviso. Nada mudou: `lote` nulo e nada gravado.
+- **Equipes, líderes e pessoas:** líder e pessoa nova precisam estar no cadastro vigente
+  e ativo (400 `FORA_DO_CADASTRO_VIGENTE`); equipe inexistente: 404
+  `EQUIPE_NAO_ENCONTRADA`; pessoa já na escala: 409 `PESSOA_JA_NA_ESCALA`. Essas
+  gravações não entram em `EscalaLog`; desativar a pessoa (`ativo = false`) tira ela da
+  grade e dos avisos sem apagar `EscalaDia`.
+
+### Aviso diário ao líder
+
+De segunda a sábado, cada líder de equipe de folga móvel recebe pelo WhatsApp quem da
+equipe está de folga (`F`), férias (`FE`) ou atestado (`A`) no dia. Uma mensagem por
+líder; equipe com `X` no dia ou sem ninguém ausente não recebe. Envio, status (os mesmos
+do aviso de sábado), pausa, 3 falhas seguidas e teste (`[teste · para NOME]`, nada
+gravado) funcionam como no sábado; o resultado fica em `EscalaAvisoLider`.
+
+| Horário (America/Cuiaba, segunda a sábado) | Passada | Trata |
+|---|---|---|
+| 07:00 | completa | Quem não tem linha no dia, e quem está em `erro`, `sem_telefone` ou `sem_whatsapp` |
+| 07:10 a 07:40, de 10 em 10 min | repetição | `erro` e quem não tem linha |
+| 07:50 | repetição, última | Igual; emite o aviso de falha |
+
+Só roda com `ESCALA_LIDER_ATIVO=true`; o envio manual (`POST /escala/lideres/enviar`
+com `{ "data": "AAAA-MM-DD" }`, `teste` opcional) roda a passada completa. Prévia em
+`GET /escala/lideres/previa?data=`. Passada agendada que encontra a trava presa é pulada;
+a última (7h50) fica adiada e roda quando a trava solta.
+
+**Aviso `pessoal.escala.lider_falhou`** (avisos-service, sino, alvo `/pessoal/escala`):
+emitido na passada das 7h50 com cada líder que ficou sem o aviso, cada equipe móvel com
+ausência e sem líder, ou "escala não carregada" quando a semana do dia não tem
+`EscalaDia`. A regra **nasce desligada**; ligar em `/avisos/config` da intranet.
 
 ### Roteiro do primeiro envio
 
@@ -301,6 +376,24 @@ para quem já recebeu na semana; gravado como enviado, a passada do sábado não
    não são reenviados: conferir o `detalhe` em `GET /escala/avisos?semana=` e, se for
    o caso, apagar a linha da pessoa em `EscalaAviso` (SQL manual) antes de disparar.
 
+### Ordem de aplicação da tela e do aviso ao líder
+
+1. Aplicar à mão no SQL Server BI `sql/12_escala_tela.sql` **antes** de publicar o
+   serviço: o aviso de sábado passa a ler `EscalaPessoa`, e sem as tabelas a passada e a
+   tela quebram.
+2. Publicar o pessoal-service, **sem** `ESCALA_LIDER_ATIVO`.
+3. Aplicar a carga de equipes e pessoas `sql/13_escala_equipes_carga.sql` no SQL Server
+   BI (sem ela a tela abre vazia) e `sql/2026-12-14_escala_permissao.sql` no Postgres da
+   intranet (sem ele o proxy responde 403 até na leitura). Só então publicar o front.
+   As cargas de dias (`sql/10` e as dos meses seguintes) só gravam em período vazio:
+   depois de carregada, a escala muda pela tela. `sql/14_escala_acerto_ferias_dez.sql` é um
+   acerto avulso (férias lançadas na planilha depois da carga); não depende do `sql/12` e
+   entra antes do aviso de sábado 19/12/2026.
+4. Preencher os líderes na tela; conferir `GET /escala/lideres/previa?data=` e um
+   `POST /escala/lideres/enviar` com `"teste": true`.
+5. Ligar `ESCALA_LIDER_ATIVO=true` e a regra `pessoal.escala.lider_falhou` em
+   `/avisos/config`.
+
 ## Comportamento da importação (igual ao sistema Python anterior)
 
 - Idempotente por **(competência + arquivo)**: reimportar um PDF remove e
@@ -314,11 +407,17 @@ para quem já recebeu na semana; gravado como enviado, a passada do sábado não
 O módulo **Pessoal** foi adicionado ao `cotacao-frontend`:
 
 - Menu lateral em `app/(private)/layout.tsx` (seção **Pessoal**, submenus
-  Folha para DRE / Colaboradores / Rateio).
-- Telas em `app/(private)/pessoal/{folha-dre,colaboradores,rateio}`.
+  Folha para DRE / Colaboradores / Rateio / Escala).
+- Telas em `app/(private)/pessoal/{folha-dre,colaboradores,rateio,escala}`.
 - Cliente de API em `lib/pessoal/` e proxy server-side em
   `app/api/proxy/pessoal/[...path]` (lê o cookie `auth_token` e repassa ao
-  backend com `Authorization: Bearer`).
+  backend com `Authorization: Bearer`). O proxy responde 404 para
+  `/escala/avisos*` e `/escala/lideres*`; nas demais `/escala/*` a leitura
+  exige Visualizar e a gravação exige Editar em `/pessoal/escala`, e a gravação leva
+  `x-usuario-id` e `x-usuario-nome`.
+- Acesso à tela `/pessoal/escala`: `sql/2026-12-14_escala_permissao.sql`
+  (Postgres da intranet) dá a tela a quem já tem `/pessoal/colaboradores`,
+  com as mesmas marcações de Visualizar/Editar/Criar.
 - `NEXT_PUBLIC_PESSOAL_SERVICE_BASE` no `.env` do frontend aponta para o host
   do serviço (ex: `http://pessoal-service.acacessorios.local`).
 
@@ -327,7 +426,7 @@ O módulo **Pessoal** foi adicionado ao `cotacao-frontend`:
 O módulo **Pessoal** foi adicionado ao catálogo de permissões em
 `app/(private)/usuario/page.tsx` (`PERMISSOES_SETORES`): aparece no modal de
 permissões com as telas `/pessoal`, `/pessoal/folha-dre`,
-`/pessoal/colaboradores`, `/pessoal/rateio`. Foram criados os perfis **RH** e
+`/pessoal/colaboradores`, `/pessoal/rateio`, `/pessoal/escala`. Foram criados os perfis **RH** e
 **DP** (e a Pessoal também consta no perfil **Admin**). O sistema de permissões
 é data-driven — o admin marca Visualizar/Editar nas telas e o sistema-service
 grava via `POST/PUT /permissoes/:userId?modulo=Pessoal&tela=...`. Ao logar, o

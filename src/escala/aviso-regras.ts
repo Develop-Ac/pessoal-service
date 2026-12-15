@@ -2,7 +2,9 @@
 //
 // A partir da pessoa e dos códigos da semana (segunda a domingo) decide se o
 // aviso sai, de que tipo e com qual texto. Códigos da escala: F = folga,
-// FE = férias, X = feriado (empresa fechada); dia sem código é dia de trabalho.
+// FE = férias, A = atestado, X = feriado (empresa fechada); dia sem código é
+// dia de trabalho. Semana de segunda a sábado toda fora (férias ou atestado)
+// não recebe aviso.
 //
 // Datas circulam como texto AAAA-MM-DD e as contas são feitas em UTC, para o
 // resultado não depender do fuso do servidor; "hoje" vem do fuso de Cuiabá.
@@ -19,7 +21,7 @@ const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quint
 
 export type TipoAviso =
   | 'sabado_fechado' | 'folga' | 'folgas' | 'retorno_ferias' | 'inicio_ferias'
-  | 'ferias' | 'sem_folga' | 'folga_fixa';
+  | 'ferias' | 'atestado' | 'sem_folga' | 'folga_fixa';
 
 export type DecisaoAviso =
   | { envia: true; tipo: TipoAviso; texto: string }
@@ -42,7 +44,7 @@ export function nomeTratamento(nome: string, nome_aviso?: string | null): string
 const utc = (data: string) => new Date(`${data}T00:00:00Z`);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
-function somarDias(data: string, n: number): string {
+export function somarDias(data: string, n: number): string {
   const d = utc(data);
   d.setUTCDate(d.getUTCDate() + n);
   return iso(d);
@@ -74,7 +76,12 @@ export function formatarData(data: string): string {
   return `${d}/${m}/${a}`;
 }
 
-const nomeDia = (data: string) => DIAS[utc(data).getUTCDay()];
+export const nomeDia = (data: string) => DIAS[utc(data).getUTCDay()];
+
+/** Segunda-feira da semana (segunda a domingo) da data. */
+export function segundaDaSemana(data: string): string {
+  return somarDias(data, -((utc(data).getUTCDay() + 6) % 7));
+}
 
 /** "na terça-feira", "no sábado". */
 export function diaComArtigo(data: string): string {
@@ -83,7 +90,7 @@ export function diaComArtigo(data: string): string {
 }
 
 /** "a, b e c". */
-function listar(partes: string[]): string {
+export function listar(partes: string[]): string {
   return partes.length < 2 ? partes.join('') : `${partes.slice(0, -1).join(', ')} e ${partes[partes.length - 1]}`;
 }
 
@@ -100,6 +107,7 @@ export function decidirAviso(pessoa: PessoaAviso, segunda: string, codigos: Reco
   const nome = nomeTratamento(pessoa.nome, pessoa.nome_aviso);
   const feriadosUteis = semana.slice(0, 5).filter((d) => cod(d) === 'X');
   const feriasSemanaToda = segASab.every((d) => cod(d) === 'FE' || cod(d) === 'X') && segASab.some((d) => cod(d) === 'FE');
+  const atestadoSemanaToda = segASab.every((d) => ['A', 'FE', 'X'].includes(cod(d))) && segASab.some((d) => cod(d) === 'A');
   // Aviso mandado com a semana já começada (envio manual atrasado): o texto fala da semana corrente.
   const fechar = (...frases: string[]) => {
     const texto = [...frases, FECHO].join(' ');
@@ -109,6 +117,7 @@ export function decidirAviso(pessoa: PessoaAviso, segunda: string, codigos: Reco
   // Sábado fechado: todos da escala folgam no sábado, móvel ou fixa.
   if (cod(sabado) === 'X') {
     if (feriasSemanaToda) return { envia: false, tipo: 'ferias', grava: true };
+    if (atestadoSemanaToda) return { envia: false, tipo: 'atestado', grava: true };
     const folgaSabado = `sábado dia ${formatarData(sabado)}`;
     let abertura: string;
     if (feriadosUteis.length) {
@@ -123,6 +132,7 @@ export function decidirAviso(pessoa: PessoaAviso, segunda: string, codigos: Reco
 
   if (!pessoa.movel) return { envia: false, tipo: 'folga_fixa', grava: false };
   if (feriasSemanaToda) return { envia: false, tipo: 'ferias', grava: true };
+  if (atestadoSemanaToda) return { envia: false, tipo: 'atestado', grava: true };
 
   const feriados = feriadosUteis.map((d) => `Na ${nomeDia(d)} dia ${formatarData(d)} é feriado e a empresa não abre.`);
   const folgas = segASab.filter((d) => cod(d) === 'F');

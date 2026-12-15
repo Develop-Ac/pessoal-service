@@ -15,4 +15,14 @@ export const CATALOGO_PESSOAL: Catalogo = {
     prioridade: 'alta',
     alvo: { tipo: 'tela', valor: '/pessoal/colaboradores' },
   },
+  'escala.lider_falhou': {
+    descricao:
+      'Última passada do aviso diário ao líder (7h50) terminou com líder sem o aviso, equipe móvel com ausência e sem líder, ou escala do dia não carregada.',
+    titulo: 'Aviso ao líder de {data}: {total} pendência(s)',
+    corpo: '{detalhes}',
+    link: '/pessoal/escala',
+    canais: ['badge'],
+    prioridade: 'alta',
+    alvo: { tipo: 'tela', valor: '/pessoal/escala' },
+  },
 };

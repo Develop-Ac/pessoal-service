@@ -1,7 +1,8 @@
 -- Carga da escala 5x2 de 14/12/2026 a 31/01/2027 para o aviso semanal pelo WhatsApp.
 -- Gerado em 10/12/2026 a partir da planilha final da escala. Aplicar à mão no banco BI, DEPOIS do 09_escala_aviso.sql.
 -- 53 pessoas (30 com folga móvel), 965 linhas. Dia de trabalho não tem linha.
--- Pode ser aplicado de novo: apaga o período e grava outra vez.
+-- Só carrega período vazio: com a escala já carregada o script para sem gravar nada, porque apagar
+-- o período levaria junto o que foi alterado pela tela Pessoal › Escala. Alteração é pela tela.
 -- ATENÇÃO: 7 pessoas da escala ainda não estão no cadastro de colaboradores (falta importar a folha em que aparecem):
 --    251  MATHEUS SILVA DE SIQUEIRA
 --    247  EMERSON FERREIRA DA SILVA
@@ -13,8 +14,12 @@
 --   Enquanto não entrarem no cadastro (com o mesmo nome e matrícula), elas não têm onde guardar o WhatsApp e não recebem o aviso.
 
 SET XACT_ABORT ON;
+IF EXISTS (SELECT 1 FROM dbo.EscalaDia WHERE data BETWEEN '2026-12-14' AND '2027-01-31')
+BEGIN
+    RAISERROR('Escala de 14/12/2026 a 31/01/2027 ja esta carregada. Nada foi gravado: altere pela tela Pessoal > Escala.', 16, 1);
+    RETURN;
+END
 BEGIN TRAN;
-DELETE FROM dbo.EscalaDia WHERE data BETWEEN '2026-12-14' AND '2027-01-31';
 
 INSERT INTO dbo.EscalaDia (matricula, nome, data, codigo, movel) VALUES
   ('251', 'MATHEUS SILVA DE SIQUEIRA', '2026-12-14', 'F', 1),
