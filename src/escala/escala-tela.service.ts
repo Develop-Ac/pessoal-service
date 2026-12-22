@@ -315,9 +315,13 @@ export class EscalaTelaService {
           INSERT INTO dbo.EscalaDia (matricula, nome, data, codigo, movel, pela_tela) VALUES
           ${Prisma.join(entra.map((m) => Prisma.sql`(${matricula}, ${nome}, CAST(${m.data} AS date), ${m.para}, ${movel}, 1)`))}`);
       }
+      // CAST em de/para: o nulo (dia de trabalho) chega ao SQL Server como int, e num
+      // VALUES de várias linhas a coluna inteira vira int. Período que mistura dia de
+      // trabalho com domingo, folga ou feriado (toda férias, atestado longo) caía em
+      // erro 245 "falha ao converter 'D' para int" e nada era gravado.
       await tx.$executeRaw(Prisma.sql`
         INSERT INTO dbo.EscalaLog (matricula, nome, data, de, para, motivo, usuario_id, usuario_nome, lote) VALUES
-        ${Prisma.join(p.mudancas.map((m) => Prisma.sql`(${matricula}, ${nome}, CAST(${m.data} AS date), ${m.de}, ${m.para}, ${dto.motivo ?? ''}, ${usuario.id}, ${usuario.nome}, ${lote})`))}`);
+        ${Prisma.join(p.mudancas.map((m) => Prisma.sql`(${matricula}, ${nome}, CAST(${m.data} AS date), CAST(${m.de} AS varchar(2)), CAST(${m.para} AS varchar(2)), ${dto.motivo ?? ''}, ${usuario.id}, ${usuario.nome}, ${lote})`))}`);
       return { lote, ...p };
     });
     if (!plano) return { lote: null, alterados: [], semanas_avisadas: [] };
