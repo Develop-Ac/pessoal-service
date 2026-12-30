@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from 'class-validator';
-import { toBool } from '../colaboradores/colaboradores.dto';
+import { aparar, toBool } from '../colaboradores/colaboradores.dto';
 import { CODIGOS_ALTERACAO } from './alteracao';
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -46,8 +46,6 @@ export class LogQuery {
   @Min(1)
   pagina?: number;
 }
-
-const aparar = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
 /** Alteração de um período da escala de uma pessoa (PUT /escala/dias). Código vazio = dia de trabalho. */
 export class AlterarDiasDto {

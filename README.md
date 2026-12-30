@@ -65,9 +65,10 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 |---|---|---|
 | GET | `/health` | Saúde + conexão com o banco (público) |
 | GET | `/colaboradores` | Lista (filtros: `ativo`, `vigentes`, `semAlocacao`, `busca`) |
-| GET | `/colaboradores/:id` | Detalhe |
+| GET | `/colaboradores/:id` | Detalhe. Lista e detalhe trazem `origem_manual`: `true` = cadastrado pelo RH e ainda não confirmado pela folha |
+| POST | `/colaboradores` | Cadastra antes da folha (`origem_manual = true`): `nome`, `matricula` e `cpf` obrigatórios; `whatsapp` e `nome_aviso` opcionais; com `equipe_id` (mais `funcao` e `movel`) inclui na escala na mesma transação. 400 `CPF_INVALIDO`; 409 `MATRICULA_JA_CADASTRADA`, `CPF_JA_CADASTRADO` ou `PESSOA_JA_NA_ESCALA`; 404 `EQUIPE_NAO_ENCONTRADA` |
 | GET | `/colaboradores/pendencias/sem-alocacao` | Vigentes sem tipo de alocação |
-| PATCH | `/colaboradores/:id` | Atualiza alocação e percentuais (valida soma=100% se `RATEIO_FIXO`); também `whatsapp` (só dígitos; 10/11 dígitos ganham o 55; inválido → 400 `WHATSAPP_INVALIDO`; vazio limpa) e `nome_aviso` (até 60; vazio → primeiro nome) |
+| PATCH | `/colaboradores/:id` | Atualiza alocação e percentuais (valida soma=100% se `RATEIO_FIXO`); também `whatsapp` (só dígitos; 10/11 dígitos ganham o 55; inválido → 400 `WHATSAPP_INVALIDO`; vazio limpa) e `nome_aviso` (até 60; vazio → primeiro nome). `nome`, `matricula` e `cpf` só com `origem_manual = true` (senão 400 `CADASTRO_CONFIRMADO`); a mudança de nome ou matrícula vai junto para a escala (409 `CHAVE_ESCALA_EM_USO` se lá já existe outra pessoa com a mesma matrícula e nome). Se matrícula e CPF corrigidos são os de uma linha já criada pela folha, as duas viram uma: o cadastro manual recebe os dados da folha e perde o selo, e a outra linha fica inativa. `ativo = true` em cadastro inativo também confere matrícula e CPF repetidos (409) |
 | GET | `/escala/avisos/previa?semana=AAAA-MM-DD` | O que cada pessoa receberia na semana (tipo, texto ou motivo, cadastro e WhatsApp); não envia nem grava |
 | POST | `/escala/avisos/enviar` | `{semana, teste?}` → 202; dispara a passada completa em segundo plano (409 se já há uma em curso) |
 | GET | `/escala/avisos?semana=AAAA-MM-DD` | Linhas gravadas em `EscalaAviso` na semana (status de cada pessoa) |
@@ -82,7 +83,7 @@ internamente; o proxy reverso roteia por hostname). Swagger em `/docs` quando
 | GET | `/colaboradores/:id/aviso-escala?semana=` | Prévia do aviso de sábado de uma pessoa |
 | POST | `/colaboradores/:id/aviso-escala` | `{semana}` → envia o aviso de uma pessoa e grava em `EscalaAviso` |
 | POST | `/importacao/processar-arquivos` | Upload de PDF(s) → processa em background |
-| GET | `/importacao/status/:jobId` | Progresso do job |
+| GET | `/importacao/status/:jobId` | Progresso do job; `avisos` traz os casos da sincronização para o RH conferir (lista vazia = nenhum) |
 | GET | `/importacao/logs` | Histórico (`LogImportacao`) |
 | GET | `/rateio` | Despesa com pessoal por canal/competência (filtros `ano`, `mes`, `canal`) |
 | POST | `/rateio/atualizar` | Recalcula o rateio (`EXEC sp_refresh_...`) |
@@ -401,6 +402,16 @@ ausência e sem líder, ou "escala não carregada" quando a semana do dia não t
 - A sincronização do cadastro roda por **competência inteira** — reimportar um
   arquivo re-sincroniza todos os colaboradores daquela competência (cria os que
   faltam e versiona por mudança de departamento via `vigencia_final`).
+- Cadastro manual (`origem_manual = 1`) é confirmado pela linha da folha com a
+  mesma matrícula ou, sem ela, o mesmo CPF: o mesmo registro recebe os dados da
+  folha e `origem_manual` volta a 0, sem criar outro; `vigencia_inicial` recua até
+  a competência da folha quando o cadastro foi feito depois. CPF divergente, linha
+  repetida ou chave já usada na escala não confirmam: viram aviso no job e em
+  `LogImportacao.mensagem` (cortada em 2.000 caracteres).
+
+**Antes de publicar o serviço**, aplicar à mão no SQL Server BI
+`sql/2026-12-30_colaborador_origem_manual.sql`. O Prisma lê `origem_manual`; sem a
+coluna, a lista de colaboradores e a importação da folha quebram.
 
 ## Integração com o frontend (cotacao-frontend)
 

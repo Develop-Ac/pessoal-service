@@ -22,7 +22,7 @@
     e alteram pessoas da escala.
 */
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { planejarAlteracao } from './alteracao';
@@ -127,6 +127,38 @@ export function montarEquipes(equipes: EquipeLinha[], pessoas: PessoaLinha[], li
   }));
 }
 
+type Db = PrismaClient | Prisma.TransactionClient;
+
+async function exigirEquipe(db: Db, id: number) {
+  const [e] = await db.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM dbo.EscalaEquipe WHERE id = ${id}`);
+  if (!e) throw new NotFoundException({ error: 'EQUIPE_NAO_ENCONTRADA', message: `Equipe ${id} não existe.` });
+}
+
+/**
+ * Põe a pessoa na escala usando a conexão recebida (serve dentro de transação).
+ * Espera matrícula aparada e nome em maiúsculas; não confere o cadastro, isso é
+ * de quem chama.
+ */
+export async function incluirNaEscala(
+  db: Db,
+  p: { matricula: string; nome: string; equipe_id: number; funcao?: string; movel: boolean },
+) {
+  await exigirEquipe(db, p.equipe_id);
+  const conflito = () => new ConflictException({ error: 'PESSOA_JA_NA_ESCALA', message: `${p.nome} já está na escala.` });
+  try {
+    const [linha] = await db.$queryRaw<PessoaLinha[]>(Prisma.sql`
+      INSERT INTO dbo.EscalaPessoa (matricula, nome, equipe_id, funcao, movel)
+      OUTPUT INSERTED.matricula, INSERTED.nome, INSERTED.equipe_id, INSERTED.funcao, INSERTED.movel, INSERTED.ordem, INSERTED.ativo
+      SELECT ${p.matricula}, ${p.nome}, ${p.equipe_id}, ${p.funcao || null}, ${p.movel ? 1 : 0}
+      WHERE NOT EXISTS (SELECT 1 FROM dbo.EscalaPessoa WHERE matricula = ${p.matricula} AND nome = ${p.nome})`);
+    if (!linha) throw conflito();
+    return pessoaSaida(linha);
+  } catch (e) {
+    if (ehDuplicada(e)) throw conflito();
+    throw e;
+  }
+}
+
 @Injectable()
 export class EscalaTelaService {
   constructor(
@@ -203,11 +235,6 @@ export class EscalaTelaService {
     EscalaLog (o log é só dos dias). Se fizer falta, entra depois na mesma tabela.
   */
 
-  private async exigirEquipe(id: number) {
-    const [e] = await this.prisma.$queryRaw<{ id: number }[]>(Prisma.sql`SELECT id FROM dbo.EscalaEquipe WHERE id = ${id}`);
-    if (!e) throw new NotFoundException({ error: 'EQUIPE_NAO_ENCONTRADA', message: `Equipe ${id} não existe.` });
-  }
-
   /** Linha vigente e ativa do cadastro para cada pessoa pedida; 400 com os nomes que não bateram. */
   private async exigirCadastro(pessoas: { matricula: string; nome: string }[]) {
     const cad = indexarCadastro(await this.cadastro());
@@ -223,7 +250,7 @@ export class EscalaTelaService {
 
   /** Troca a lista de líderes da equipe (apaga e insere numa transação). */
   async trocarLideres(equipeId: number, pedidos: { matricula: string; nome: string }[]) {
-    await this.exigirEquipe(equipeId);
+    await exigirEquipe(this.prisma, equipeId);
     const cad = await this.exigirCadastro(pedidos);
     const lideres = [...new Map(pedidos.map((p) => {
       const l = { matricula: p.matricula.trim(), nome: p.nome.trim().toUpperCase() };
@@ -245,27 +272,14 @@ export class EscalaTelaService {
     const matricula = dto.matricula.trim();
     const nome = dto.nome.trim().toUpperCase();
     await this.exigirCadastro([{ matricula, nome }]);
-    await this.exigirEquipe(dto.equipe_id);
-    const conflito = () => new ConflictException({ error: 'PESSOA_JA_NA_ESCALA', message: `${nome} já está na escala.` });
-    try {
-      const [p] = await this.prisma.$queryRaw<PessoaLinha[]>(Prisma.sql`
-        INSERT INTO dbo.EscalaPessoa (matricula, nome, equipe_id, funcao, movel)
-        OUTPUT INSERTED.matricula, INSERTED.nome, INSERTED.equipe_id, INSERTED.funcao, INSERTED.movel, INSERTED.ordem, INSERTED.ativo
-        SELECT ${matricula}, ${nome}, ${dto.equipe_id}, ${dto.funcao || null}, ${dto.movel ? 1 : 0}
-        WHERE NOT EXISTS (SELECT 1 FROM dbo.EscalaPessoa WHERE matricula = ${matricula} AND nome = ${nome})`);
-      if (!p) throw conflito();
-      return pessoaSaida(p);
-    } catch (e) {
-      if (ehDuplicada(e)) throw conflito();
-      throw e;
-    }
+    return incluirNaEscala(this.prisma, { ...dto, matricula, nome });
   }
 
   /** Muda equipe, função, móvel ou ativo de uma pessoa da escala; os dias gravados em EscalaDia ficam. */
   async atualizarPessoa(dto: { matricula: string; nome: string; equipe_id?: number; funcao?: string; movel?: boolean; ativo?: boolean }) {
     const matricula = dto.matricula.trim();
     const nome = dto.nome.trim().toUpperCase();
-    if (dto.equipe_id !== undefined) await this.exigirEquipe(dto.equipe_id);
+    if (dto.equipe_id !== undefined) await exigirEquipe(this.prisma, dto.equipe_id);
     const sets: Prisma.Sql[] = [];
     if (dto.equipe_id !== undefined) sets.push(Prisma.sql`equipe_id = ${dto.equipe_id}`);
     if (dto.funcao !== undefined) sets.push(Prisma.sql`funcao = ${dto.funcao || null}`);

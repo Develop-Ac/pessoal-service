@@ -103,7 +103,8 @@ export function statusDoRunner(r: { status: number; erro?: string }): { status: 
   return { status: r.status === 400 ? 'erro_definitivo' : 'erro', detalhe: `HTTP ${r.status}${r.erro ? `: ${r.erro}` : ''}`.slice(0, 500) };
 }
 
-const semAcento = (s: string) => up(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
+/** Nome em maiúsculas, sem acento e com espaço único. */
+export const semAcento = (s: string) => up(s).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 
 /**
  * Envio só para alguns: cada termo é um pedaço do nome (sem diferenciar maiúscula

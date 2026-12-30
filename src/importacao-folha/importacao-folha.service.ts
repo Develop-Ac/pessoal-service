@@ -17,11 +17,26 @@ export interface Job {
   status: StatusJob;
   progress: number;
   message: string;
+  /** Casos da sincronização que o RH precisa conferir, sem repetição. */
+  avisos: string[];
   competencia: string | null;
   processed_files: number;
   total_files: number;
   started_at: Date;
   finished_at: Date | null;
+}
+
+/** Tamanho de LogImportacao.mensagem; texto maior faria a gravação do log falhar. */
+const LIMITE_MENSAGEM_LOG = 2000;
+
+/** Resumo do arquivo gravado no log da importação. */
+export function mensagemDoArquivo(
+  totais: { extraidos: number; gravados: number; novos: number; confirmados: number },
+  avisos: string[],
+): string {
+  const resumo = `Extraídos: ${totais.extraidos} | Gravados: ${totais.gravados} | Novos/Versões: ${totais.novos} | Confirmados: ${totais.confirmados}`;
+  const texto = avisos.length ? `${resumo} | Avisos: ${avisos.join(' ')}` : resumo;
+  return texto.slice(0, LIMITE_MENSAGEM_LOG);
 }
 
 @Injectable()
@@ -38,6 +53,7 @@ export class ImportacaoFolhaService {
       status: 'PROCESSANDO',
       progress: 0,
       message: 'Processamento em fila...',
+      avisos: [],
       competencia,
       processed_files: 0,
       total_files: 0,
@@ -90,6 +106,7 @@ export class ImportacaoFolhaService {
       message: `${total} arquivo(s) recebido(s).`,
     });
 
+    let avisos: string[] = [];
     let indice = 0;
     for (const arq of arquivos) {
       indice += 1;
@@ -99,11 +116,13 @@ export class ImportacaoFolhaService {
         processed_files: indice - 1,
       });
 
-      await this.processarArquivo(arq, competencia);
+      const res = await this.processarArquivo(arq, competencia);
+      avisos = [...new Set([...avisos, ...res.avisos])];
 
       this.atualizarJob(jobId, {
         progress: Math.floor((indice / total) * 90) + 5,
         message: `Arquivo ${indice}/${total} concluído.`,
+        avisos,
         processed_files: indice,
       });
     }
@@ -111,7 +130,9 @@ export class ImportacaoFolhaService {
     this.atualizarJob(jobId, {
       status: 'CONCLUIDO',
       progress: 100,
-      message: 'Processamento concluído com sucesso.',
+      message: avisos.length
+        ? `Processamento concluído com ${avisos.length} aviso(s) para conferir.`
+        : 'Processamento concluído com sucesso.',
       finished_at: new Date(),
     });
   }
@@ -122,6 +143,8 @@ export class ImportacaoFolhaService {
     let totalExtraidos = 0;
     let totalGravados = 0;
     let totalNovos = 0;
+    let totalConfirmados = 0;
+    const avisos: string[] = [];
     let status: 'SUCESSO' | 'PARCIAL' | 'ERRO' = 'ERRO';
     let mensagem = '';
 
@@ -145,7 +168,7 @@ export class ImportacaoFolhaService {
           'ERRO',
           mensagem,
         );
-        return { arquivo: nomeArquivo, status: 'ERRO', mensagem };
+        return { arquivo: nomeArquivo, status: 'ERRO', mensagem, avisos };
       }
 
       const competencias = Array.from(
@@ -201,12 +224,22 @@ export class ImportacaoFolhaService {
         for (const comp of competencias) {
           const res = await sincronizarCadastro(tx, comp);
           totalNovos += res.total_novos + res.total_mudanca_dept;
+          totalConfirmados += res.total_confirmados;
+          avisos.push(...res.avisos);
         }
       });
 
       totalGravados = registros.length;
       status = 'SUCESSO';
-      mensagem = `Extraídos: ${totalExtraidos} | Gravados: ${totalGravados} | Novos/Versões: ${totalNovos}`;
+      mensagem = mensagemDoArquivo(
+        {
+          extraidos: totalExtraidos,
+          gravados: totalGravados,
+          novos: totalNovos,
+          confirmados: totalConfirmados,
+        },
+        avisos,
+      );
 
       for (const comp of competencias) {
         await this.registrarLog(
@@ -220,7 +253,7 @@ export class ImportacaoFolhaService {
           mensagem,
         );
       }
-      return { arquivo: nomeArquivo, status, mensagem };
+      return { arquivo: nomeArquivo, status, mensagem, avisos };
     } catch (e) {
       mensagem = `Falha no processamento: ${e instanceof Error ? e.message : String(e)}`;
       this.logger.error(mensagem);

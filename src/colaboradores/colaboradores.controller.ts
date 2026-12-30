@@ -5,6 +5,7 @@ import {
   Param,
   ParseIntPipe,
   Patch,
+  Post,
   Query,
 } from '@nestjs/common';
 import {
@@ -16,6 +17,7 @@ import {
 import { ColaboradoresService } from './colaboradores.service';
 import {
   AtualizarColaboradorDto,
+  CriarColaboradorDto,
   ListarColaboradoresQuery,
 } from './colaboradores.dto';
 
@@ -46,6 +48,14 @@ export class ColaboradoresController {
   @ApiParam({ name: 'id', example: 1 })
   async show(@Param('id', ParseIntPipe) id: number) {
     return this.service.obter(id);
+  }
+
+  @Post()
+  @ApiOperation({
+    summary: 'Cadastra um colaborador antes da folha e, com equipe_id, inclui na escala',
+  })
+  async create(@Body() dto: CriarColaboradorDto) {
+    return this.service.criar(dto);
   }
 
   @Patch(':id')

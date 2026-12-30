@@ -3,7 +3,7 @@
 // mensagem real). CommonJS sobre dist/ porque passada.ts importa ./aviso-regras.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { executarPassada, montarResumo } = require('../../dist/escala/passada');
+const { executarPassada, montarResumo, semAcento } = require('../../dist/escala/passada');
 
 const SEMANA = '2026-12-14';
 
@@ -366,4 +366,8 @@ test('pessoa de atestado a semana toda: grava atestado, não chama o runner e o 
   assert.deepEqual(c.chamadas.map((ch) => ch.telefone), ['5565911111111']);
   assert.equal(c.linhas.find((l) => l.nome === 'EVA MOTA').status, 'atestado');
   assert.equal(c.resumos[0], 'Escala da semana de 14/12: 1 enviado, 1 de atestado.');
+});
+
+test('semAcento: maiúsculas, sem acento e com espaço único', () => {
+  assert.equal(semAcento('  joão   da  sílva '), 'JOAO DA SILVA');
 });
